@@ -24,8 +24,8 @@
                 class="oplog-header-badge oplog-status-badge is-neutral px-3 py-2"
                 data-bs-toggle="tooltip"
                 data-bs-placement="top"
-                title="Oplog ID for use with the API and tools like `mythic_sync` and `cobalt_sync`"
-            >Oplog ID #{{ oplog.id }}</span>
+                title="Log ID for use with the API and tools like `mythic_sync` and `cobalt_sync`"
+            >Log ID #{{ oplog.id }}</span>
             <div id="oplog-sanitization-status" {% if not oplog_last_sanitization %}style="display:none;"{% endif %}>
                 <button
                     id="oplog-sanitization-status-button"

@@ -52,7 +52,7 @@ def _expires_within_warning_window(expiry_date) -> bool:
 
 
 class ServiceTokenPreset(models.TextChoices):
-    OPLOG_RW = "oplog_rw", "Oplog Read/Write"
+    OPLOG_RW = "oplog_rw", "Operation Log Read/Write"
     PROJECT_READ = "project_read", "Project Read-Only"
     CUSTOM = "custom", "Custom"
 
@@ -935,7 +935,7 @@ class ServiceToken(models.Model):
     def get_oplog_access_details(self) -> list[dict[str, typing.Any]]:
         """Return oplog access grouped by oplog with user-facing action labels."""
         action_labels = {
-            ServiceTokenPermission.Action.READ.value: "Read oplog and entries",
+            ServiceTokenPermission.Action.READ.value: "Read log and entries",
             ServiceTokenPermission.Action.CREATE.value: "Create entries",
             ServiceTokenPermission.Action.UPDATE.value: "Update entries",
             ServiceTokenPermission.Action.DELETE.value: "Delete entries",
