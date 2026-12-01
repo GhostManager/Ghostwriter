@@ -2122,6 +2122,12 @@ class ReportOplogOutlineGenerateTests(TestCase):
         )
         self.assertEqual(response.status_code, 404)
 
+    def test_view_requests_a_log_when_selection_is_missing(self):
+        response = self.client_mgr.post(self.uri, data="{}", content_type="application/json")
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["message"], "Select a log before generating the outline.")
+
     def test_view_returns_empty_list_when_no_matching_entries_exist(self):
         response = self.client_mgr.post(
             self.uri,

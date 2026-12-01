@@ -1,5 +1,5 @@
 {% extends "base_generic.html" %}
-{% load crispy_forms_tags %}
+{% load crispy_forms_tags static %}
 
 {% block pagetitle %}Service Token Creation{% endblock %}
 
@@ -24,6 +24,7 @@
 {% endblock %}
 
 {% block morescripts %}
+    <script defer src="{% static 'js/service_token_filters.js' %}"></script>
     <script>
         $(document).ready(function () {
             const tokenPresetField = $("#id_token_preset");
@@ -56,19 +57,10 @@
                 clientsField.prop("disabled", !showClientFields);
                 projectsField.prop("disabled", !showProjectFields);
 
-                if (isOplogPreset) {
-                    projectScopeField.val("selected");
-                    clientsField.val([]);
-                    projectsField.val([]);
-                } else if (isAllAccessibleProjectScope) {
-                    clientsField.val([]);
-                    projectsField.val([]);
-                } else if (isSelectedClientScope) {
-                    projectsField.val([]);
-                } else {
-                    oplogField.val("");
-                    clientsField.val([]);
-                }
+                if (isOplogPreset) projectScopeField.val("selected");
+                if (!isOplogPreset) oplogField.val("").trigger("change");
+                if (!showClientFields) clientsField.val([]).trigger("change");
+                if (!showProjectFields) projectsField.val([]).trigger("change");
             }
 
             function toggleNewPrincipalField() {

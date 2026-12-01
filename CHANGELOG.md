@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+* Added filters for choosing an activity log or selecting projects and clients when creating service tokens
+* Added project status filters to the log and project pickers when creating service tokens
+
+### Fixed
+
+* Removed duplicate project choices from the service token creation form
+* Fixed tab changes adding extra browser history entries and kept direct tab links current during keyboard navigation
+* Matched the Domain and Server Connections table headers to the other project dashboard tables
+
 ## [7.3.6] - 25 November 2026
 
 ### Fixed

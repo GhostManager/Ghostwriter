@@ -196,6 +196,22 @@ class TokenExpiryForm(forms.Form):
         return expiry_date
 
 
+class ServiceTokenProjectStatusSelect(forms.Select):
+    """Expose the project status of a log or project option."""
+
+    def create_option(self, name, value, label, selected, index, subindex=None, attrs=None):
+        option = super().create_option(name, value, label, selected, index, subindex, attrs)
+        if value:
+            instance = value.instance
+            project = instance.project if isinstance(instance, Oplog) else instance
+            option["attrs"]["data-project-status"] = "completed" if project.complete else "active"
+        return option
+
+
+class ServiceTokenProjectSelect(ServiceTokenProjectStatusSelect, forms.SelectMultiple):
+    """Allow selecting multiple projects with status filtering."""
+
+
 class ServiceTokenForm(forms.Form):
     """Create a scoped service token."""
 
@@ -232,12 +248,16 @@ class ServiceTokenForm(forms.Form):
         validators=[validate_no_control_characters],
     )
     oplog = forms.ModelChoiceField(
-        queryset=Oplog.objects.none(), empty_label=None, required=False
+        label="Operation log",
+        queryset=Oplog.objects.none(),
+        empty_label="Select a log",
+        required=False,
+        widget=ServiceTokenProjectStatusSelect,
     )
     projects = forms.ModelMultipleChoiceField(
         queryset=Project.objects.none(),
         required=False,
-        widget=forms.SelectMultiple(attrs={"size": 10}),
+        widget=ServiceTokenProjectSelect(attrs={"size": 10}),
     )
     clients = forms.ModelMultipleChoiceField(
         queryset=Client.objects.none(),
@@ -275,11 +295,13 @@ class ServiceTokenForm(forms.Form):
             created_by=user,
         ).order_by("name", "id")
         self.fields["service_principal"].empty_label = "Create a New Service Principal"
-        self.fields["oplog"].queryset = Oplog.for_user(user).select_related(
-            "project", "project__client"
+        self.fields["oplog"].queryset = (
+            Oplog.for_user(user)
+            .filter(project__isnull=False)
+            .select_related("project", "project__client", "project__project_type")
         )
-        self.fields["projects"].queryset = Project.for_user(user).select_related(
-            "client"
+        self.fields["projects"].queryset = (
+            Project.for_user(user).select_related("client", "project_type").distinct()
         )
         self.fields["clients"].queryset = Client.for_user(user)
         for field in self.fields:
@@ -316,7 +338,7 @@ class ServiceTokenForm(forms.Form):
         ] = "Automation Service"
         self.fields[
             "oplog"
-        ].help_text = "Select the oplog this token can read from and write to"
+        ].help_text = "Select the log for this new token"
         self.fields["project_scope"].label = "Project Scope"
         self.fields[
             "project_scope"
@@ -397,6 +419,7 @@ class ServiceTokenForm(forms.Form):
                     """
                 ),
                 Row(
+                    HTML("{% include 'service_token_list_filters.html' with target='oplog' resource='log' show_project_status=True only %}"),
                     Column("oplog", css_class="col-12"),
                     css_class="row g-3",
                     css_id="service-token-oplog-row",
@@ -407,11 +430,13 @@ class ServiceTokenForm(forms.Form):
                     css_id="service-token-project-scope-row",
                 ),
                 Row(
+                    HTML("{% include 'service_token_list_filters.html' with target='clients' resource='client' only %}"),
                     Column("clients", css_class="col-12"),
                     css_class="row g-3",
                     css_id="service-token-clients-row",
                 ),
                 Row(
+                    HTML("{% include 'service_token_list_filters.html' with target='projects' resource='project' show_project_status=True only %}"),
                     Column("projects", css_class="col-12"),
                     css_class="row g-3",
                     css_id="service-token-projects-row",
@@ -450,7 +475,7 @@ class ServiceTokenForm(forms.Form):
             return oplog
         if not oplog.user_can_edit(self.user):
             raise ValidationError(
-                "You do not have permission to create a service token for this oplog"
+                "You do not have permission to create a service token for this activity log"
             )
         return oplog
 
@@ -513,7 +538,7 @@ class ServiceTokenForm(forms.Form):
 
         if token_preset == ServiceTokenPreset.OPLOG_RW:
             if oplog is None:
-                self.add_error("oplog", "Select an oplog for an oplog read/write token")
+                self.add_error("oplog", "Select an activity log for a read/write token")
             cleaned_data["project_scope"] = ServiceTokenProjectScope.SELECTED
             cleaned_data["clients"] = Client.objects.none()
             cleaned_data["projects"] = Project.objects.none()

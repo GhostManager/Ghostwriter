@@ -733,7 +733,7 @@ $(document).ready(function () {
             }));
         } catch (error) {
             clearPendingCreate();
-            displayToastTop({ type: 'error', string: 'Could not create a log entry.', title: 'Oplog Update' });
+            displayToastTop({ type: 'error', string: 'Could not create a log entry.', title: 'Log Update' });
             console.error('[!] Failed to send create request: ', error);
         }
     };
@@ -748,7 +748,7 @@ $(document).ready(function () {
     window.copyEntry = function ($ele) {
         let id = $($ele).attr('entry-id');
         socket.send(JSON.stringify({ action: 'copy', oplogEntryId: id }));
-        displayToastTop({ type: 'success', string: 'Successfully cloned a log entry.', title: 'Oplog Update' });
+        displayToastTop({ type: 'success', string: 'Successfully cloned a log entry.', title: 'Log Update' });
     };
 
     window.editEntry = function (entryId, applyDefaults = false) {
@@ -1189,7 +1189,7 @@ $(document).ready(function () {
 
                 clearPendingCreate();
                 if (!message.entry_id) {
-                    displayToastTop({ type: 'error', string: 'Could not create a log entry.', title: 'Oplog Update' });
+                    displayToastTop({ type: 'error', string: 'Could not create a log entry.', title: 'Log Update' });
                     return;
                 }
 
@@ -1197,7 +1197,7 @@ $(document).ready(function () {
                     selectEntry(message.entry_id);
                 }
                 editEntry(message.entry_id, true);
-                displayToastTop({ type: 'success', string: 'Successfully added a log entry.', title: 'Oplog Update' });
+                displayToastTop({ type: 'success', string: 'Successfully added a log entry.', title: 'Log Update' });
             } else if (message.action === 'create') {
                 let entry = message.data;
                 let entryId = entry.id;
@@ -1677,7 +1677,7 @@ $(document).ready(function () {
         socket.send(JSON.stringify({ action: 'delete', oplogEntryId: pendingDeleteEntryId }));
         pendingDeleteEntryId = null;
         $('#oplog-entry-delete-modal').modal('hide');
-        displayToastTop({ type: 'success', string: 'Successfully deleted a log entry.', title: 'Oplog Update' });
+        displayToastTop({ type: 'success', string: 'Successfully deleted a log entry.', title: 'Log Update' });
     });
 
     $('#oplog-entry-delete-modal').on('hidden.bs.modal', function () {

@@ -653,14 +653,14 @@ class ReportOplogOutlineGenerate(RoleBasedAccessControlMixin, SingleObjectMixin,
             payload = json.loads(request.body.decode("utf-8"))
         except (TypeError, json.JSONDecodeError):
             return JsonResponse(
-                {"result": "error", "message": "Could not read the selected oplog."},
+                {"result": "error", "message": "Could not read the selected log."},
                 status=400,
             )
 
         oplog_id = payload.get("oplog_id")
         if not isinstance(oplog_id, int):
             return JsonResponse(
-                {"result": "error", "message": "Select an oplog before generating the outline."},
+                {"result": "error", "message": "Select a log before generating the outline."},
                 status=400,
             )
 
