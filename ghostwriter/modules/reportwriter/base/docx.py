@@ -4,6 +4,7 @@ import logging
 import os
 import re
 
+from docform import DocxTemplate, RichText as DocxRichText
 from docx import Document
 from docx.enum.style import WD_STYLE_TYPE
 from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -11,7 +12,6 @@ from docx.image.exceptions import UnrecognizedImageError
 from docx.opc.exceptions import PackageNotFoundError
 from docx.oxml.ns import qn
 from docx.shared import Inches, Pt
-from docxtpl import DocxTemplate, RichText as DocxRichText
 
 from ghostwriter.commandcenter.models import CompanyInformation, ReportConfiguration
 from ghostwriter.modules.reportwriter.base import ReportExportTemplateError
@@ -162,7 +162,7 @@ class ExportDocxBase(ExportBase):
         continuationSeparator footnotes, which causes unwanted spacing between
         the footnote separator line and the actual footnotes.
 
-        This post-processes the saved DOCX to avoid interfering with docxtpl's
+        This post-processes the saved DOCX to avoid interfering with docform's
         template rendering.
         """
         try:
