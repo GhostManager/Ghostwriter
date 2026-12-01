@@ -989,7 +989,8 @@
 
         const tabHash = $(this).data('tab-hash') || $(this).attr('href');
         if (tabHash && window.location.hash !== tabHash) {
-          window.history.pushState(null, '', tabHash);
+          // Keep the tab shareable without adding a stop to Back navigation.
+          window.history.replaceState(window.history.state, '', tabHash);
         }
       });
 
