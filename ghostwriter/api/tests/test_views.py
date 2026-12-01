@@ -28,6 +28,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.encoding import force_str
+from django.utils.html import format_html
 
 # 3rd Party Libraries
 import factory
@@ -51,6 +52,7 @@ from ghostwriter.factories import (
     ActivityTypeFactory,
     BlankReportFindingLinkFactory,
     ClientFactory,
+    ClientInviteFactory,
     DomainFactory,
     DomainStatusFactory,
     EvidenceFactory,
@@ -5212,6 +5214,27 @@ class ServiceTokenCreateTests(TestCase):
         self.assertIn(self.existing_principal, queryset)
         self.assertNotIn(inactive_principal, queryset)
 
+    def test_get_oplog_choices_include_accessible_completed_projects(self):
+        completed_project = self.oplog.project
+        completed_project.complete = True
+        completed_project.save(update_fields=["complete"])
+        unassigned_oplog = OplogFactory()
+        projectless_oplog = OplogFactory(project=None)
+
+        for role in ("user", "manager", "admin"):
+            with self.subTest(role=role):
+                user = self.user if role == "user" else UserFactory(role=role)
+                self.client_auth.force_login(user)
+
+                response = self.client_auth.get(self.uri)
+
+                self.assertEqual(response.status_code, 200)
+                oplogs = list(response.context["form"].fields["oplog"].queryset)
+                self.assertIn(self.second_oplog, oplogs)
+                self.assertIn(self.oplog, oplogs)
+                self.assertNotIn(projectless_oplog, oplogs)
+                self.assertEqual(unassigned_oplog in oplogs, role != "user")
+
     def test_get_client_bulk_selector_excludes_inaccessible_clients(self):
         inaccessible_client = ClientFactory()
 
@@ -5221,6 +5244,48 @@ class ServiceTokenCreateTests(TestCase):
         self.assertIn(self.oplog.project.client, queryset)
         self.assertIn(self.second_oplog.project.client, queryset)
         self.assertNotIn(inaccessible_client, queryset)
+
+    def test_get_lists_projects_once_with_overlapping_access(self):
+        project = self.oplog.project
+        ClientInviteFactory(client=project.client, user=self.user)
+        ProjectAssignmentFactory(project=project)
+
+        response = self.client_auth.get(self.uri)
+
+        queryset = response.context["form"].fields["projects"].queryset
+        self.assertEqual(queryset.filter(pk=project.pk).count(), 1)
+
+    def test_get_renders_token_list_filters_and_project_statuses(self):
+        completed_project = self.oplog.project
+        completed_project.complete = True
+        completed_project.save(update_fields=["complete"])
+
+        response = self.client_auth.get(self.uri)
+
+        self.assertContains(response, 'aria-controls="id_oplog"', count=2)
+        self.assertContains(response, 'aria-controls="id_projects"', count=2)
+        self.assertContains(response, 'aria-controls="id_clients"')
+        self.assertContains(response, "Filter log choices")
+        self.assertContains(response, "Operation log", count=1)
+        self.assertContains(response, "Operation Log Read/Write")
+        self.assertContains(response, "Select a log")
+        self.assertContains(response, "Filter project choices")
+        self.assertContains(response, "Filter client choices")
+        self.assertContains(response, "The choices below update as you type.", count=3)
+        self.assertContains(response, "Clear filter")
+        self.assertContains(response, "Reset filters")
+        self.assertContains(response, '<option value="active" selected>Active</option>', count=2, html=True)
+        self.assertContains(response, '<option value="">All projects</option>', count=2, html=True)
+        for log, status in ((self.oplog, "completed"), (self.second_oplog, "active")):
+            self.assertInHTML(
+                format_html('<option value="{}" data-project-status="{}">{}</option>', log.pk, status, log),
+                str(response.context["form"]["oplog"]),
+            )
+        for project, status in ((completed_project, "completed"), (self.second_oplog.project, "active")):
+            self.assertInHTML(
+                format_html('<option value="{}" data-project-status="{}">{}</option>', project.pk, status, project),
+                str(response.context["form"]["projects"]),
+            )
 
     def test_post_data(self):
         response = self.client_auth.post(
@@ -5258,6 +5323,26 @@ class ServiceTokenCreateTests(TestCase):
         self.assertEqual(obj.created_by, self.user)
         self.assertEqual(obj.service_principal, self.existing_principal)
         self.assertEqual(obj.get_allowed_oplog_id(), self.second_oplog.id)
+
+    def test_post_data_creates_token_for_log_on_completed_project(self):
+        project = self.oplog.project
+        project.complete = True
+        project.save(update_fields=["complete"])
+
+        response = self.client_auth.post(
+            self.uri,
+            data={
+                "token_preset": ServiceTokenPreset.OPLOG_RW,
+                "name": "Completed Project Token",
+                "service_principal": self.existing_principal.id,
+                "oplog": self.oplog.id,
+                "expiry_date": datetime.now() + timedelta(days=1),
+            },
+        )
+
+        self.assertRedirects(response, self.redirect_uri)
+        token = ServiceToken.objects.get(name="Completed Project Token")
+        self.assertEqual(token.get_allowed_oplog_id(), self.oplog.id)
 
     def test_post_data_reuses_existing_principal_name(self):
         response = self.client_auth.post(
@@ -5298,7 +5383,11 @@ class ServiceTokenCreateTests(TestCase):
         self.assertEqual(obj.service_principal.name, "retired integration")
         self.assertTrue(obj.service_principal.active)
 
-    def test_post_data_for_project_read_token(self):
+    def test_post_data_for_completed_project_read_token(self):
+        project = self.oplog.project
+        project.complete = True
+        project.save(update_fields=["complete"])
+
         response = self.client_auth.post(
             self.uri,
             data={

@@ -79,7 +79,7 @@
     </div>
   {% endif %}
 
-  <h6 class="bold mt-4">Oplog Access</h6>
+  <h6 class="bold mt-4">Operation Log Access</h6>
   {% if oplog_access %}
     <div class="token-access-list mb-3">
       {% for access in oplog_access %}
@@ -97,9 +97,9 @@
       {% endfor %}
     </div>
   {% elif project_access %}
-    <p class="text-muted">This token has no direct oplog assignment. It can access logs under the above projects.</p>
+    <p class="text-muted">This token has no direct log assignment. It can access logs under the above projects.</p>
   {% else %}
-    <p class="text-muted">This token has no direct oplog assignment.</p>
+    <p class="text-muted">This token has no direct log assignment.</p>
   {% endif %}
 </div>
 <div class="modal-footer">
