@@ -339,6 +339,7 @@ class DomainListViewTests(TestCase):
         self.assertNotContains(response, "library-filter-boolean")
         self.assertNotContains(response, 'data-internal-name="expiry"')
         self.assertNotContains(response, 'data-internal-name="note"')
+        self.assertContains(response, "5: {sorter: 'sugar'}")
 
     def test_custom_context_exists(self):
         response = self.client_auth.get(self.uri)
