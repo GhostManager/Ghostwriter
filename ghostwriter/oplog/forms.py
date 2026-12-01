@@ -53,6 +53,7 @@ class OplogForm(forms.ModelForm):
         self.fields["name"].widget.attrs["placeholder"] = "Descriptive Name for Identification"
         self.fields["name"].label = "Name for the Log"
         self.fields["name"].help_text = "Enter a name for this log that will help you identify it"
+        self.fields["project"].help_text = "Select the project for this log"
 
         # Design form layout with Crispy's ``FormHelper``
         self.helper = FormHelper()

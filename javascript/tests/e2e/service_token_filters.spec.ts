@@ -21,7 +21,7 @@ test.beforeEach(async ({ page }) => {
     await page.setContent(`
         <form onsubmit="event.preventDefault(); this.dataset.submitted = 'true';">
             <select id="id_token_preset" name="token_preset">
-                <option value="oplog_rw">Oplog Read/Write</option>
+                <option value="oplog_rw">Operation Log Read/Write</option>
                 <option value="project_read">Project Read-Only</option>
             </select>
             <div id="service-token-project-scope-row">
@@ -32,15 +32,15 @@ test.beforeEach(async ({ page }) => {
                 </select>
             </div>
             <div id="service-token-oplog-row">
-                <div data-token-filter="oplogs" hidden>
-                    <input type="search" aria-label="Filter oplog choices" aria-controls="id_oplog">
+                <div data-token-filter="logs" hidden>
+                    <input type="search" aria-label="Filter log choices" aria-controls="id_oplog">
                     <button type="button" disabled>Clear filter</button>
                     <div role="status"></div>
                     <div data-filter-hint>The choices below update as you type.</div>
                 </div>
-                <label for="id_oplog">Oplog</label>
+                <label for="id_oplog">Operation log</label>
                 <select id="id_oplog" name="oplog">
-                    <option value="">Select an oplog</option>
+                    <option value="">Select a log</option>
                     <option value="1">Initial Access : Acme (EMBER)</option>
                     <option value="2">Evidence Review : Beacon (HARBOR)</option>
                 </select>
@@ -88,14 +88,14 @@ test.beforeEach(async ({ page }) => {
     await expect(page.locator("#id_project_scope")).toBeDisabled();
 });
 
-test("a sole oplog match fills an empty picker and never replaces a manual choice", async ({
+test("a sole log match fills an empty picker and never replaces a manual choice", async ({
     page,
 }) => {
     const search = page.getByRole("searchbox", {
-        name: "Filter oplog choices",
+        name: "Filter log choices",
     });
     const choices = page.locator("#id_oplog");
-    const filters = page.locator('[data-token-filter="oplogs"]');
+    const filters = page.locator('[data-token-filter="logs"]');
     const clear = filters.getByRole("button", { name: "Clear filter" });
     const count = page.locator('label[for="id_oplog"] + [role="status"]');
     await expect(clear).toBeDisabled();
@@ -104,14 +104,14 @@ test("a sole oplog match fills an empty picker and never replaces a manual choic
 
     await search.fill("  ember ACCESS  ");
     await expect(choices.locator("option")).toHaveText([
-        "Select an oplog",
+        "Select a log",
         "Initial Access : Acme (EMBER)",
     ]);
     await expect(choices).toHaveValue("1");
     await expect(count).toHaveText("1 match");
     await search.fill("harbor");
     await expect(choices).toHaveValue("2");
-    await search.fill("no-such-oplog");
+    await search.fill("no-such-log");
     await expect(count).toHaveText("No matches");
     await expect(choices).toHaveValue("");
 
@@ -126,7 +126,7 @@ test("a sole oplog match fills an empty picker and never replaces a manual choic
     await choices.selectOption("2");
     await expect(choices.locator('option[value="1"]')).toHaveCount(0);
 
-    await search.fill("no-such-oplog");
+    await search.fill("no-such-log");
     await expect(count).toHaveText("No matches");
     await clear.click();
     await expect(search).toHaveValue("");

@@ -256,7 +256,7 @@ class UserProfileTokenDisplayTests(TestCase):
         self.assertNotContains(
             response, "This token reads only the selected projects listed below."
         )
-        self.assertNotContains(response, "Read oplog and entries")
+        self.assertNotContains(response, "Read log and entries")
 
     def test_api_token_details_view_lists_user_project_access(self):
         project = ProjectFactory(codename="Alpha Project")
@@ -338,13 +338,13 @@ class UserProfileTokenDisplayTests(TestCase):
             response, "This token reads only the selected projects listed below."
         )
         self.assertNotContains(
-            response, "This token does not have oplog-specific access."
+            response, "This token does not have log-specific access."
         )
         self.assertContains(response, "ALPHA PROJECT")
         self.assertContains(response, "BRAVO PROJECT")
         self.assertContains(
             response,
-            "This token has no direct oplog assignment. It can access logs under the above projects.",
+            "This token has no direct log assignment. It can access logs under the above projects.",
         )
         self.assertContains(response, 'class="token-access-list mb-3"')
         self.assertNotContains(response, 'class="list-group')
@@ -378,10 +378,11 @@ class UserProfileTokenDisplayTests(TestCase):
             response, "This token does not have project-wide read access."
         )
         self.assertNotContains(
-            response, "This token does not have oplog-specific access."
+            response, "This token does not have log-specific access."
         )
         self.assertContains(response, "Operator Activity")
-        self.assertContains(response, "Read oplog and entries")
+        self.assertContains(response, "Operation Log Access")
+        self.assertContains(response, "Read log and entries")
         self.assertContains(response, "Create entries")
         self.assertContains(response, 'class="token-access-list mb-3"')
         self.assertNotContains(response, 'class="list-group')

@@ -225,6 +225,7 @@ class OplogListEntriesTests(TestCase):
         self.assertContains(response, 'id="oplog-page-title"')
         self.assertContains(response, self.oplog.name)
         self.assertContains(response, 'aria-label="Log status"')
+        self.assertContains(response, f"Log ID #{self.oplog.pk}")
         self.assertContains(response, 'id="columnSelectDropdown"')
         self.assertContains(response, 'aria-controls="columnSelect"')
         self.assertContains(response, 'class="fas fa-plus-square"')
@@ -806,6 +807,7 @@ class OplogCreateViewTests(TestCase):
         response = self.client_auth.get(self.uri)
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, "oplog/oplog_form.html")
+        self.assertContains(response, "Select the project for this log")
 
     def test_custom_context_exists(self):
         response = self.client_mgr.get(self.uri)

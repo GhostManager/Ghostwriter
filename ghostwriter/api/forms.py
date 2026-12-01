@@ -241,7 +241,7 @@ class ServiceTokenForm(forms.Form):
         validators=[validate_no_control_characters],
     )
     oplog = forms.ModelChoiceField(
-        queryset=Oplog.objects.none(), empty_label="Select an oplog", required=False
+        label="Operation log", queryset=Oplog.objects.none(), empty_label="Select a log", required=False
     )
     projects = forms.ModelMultipleChoiceField(
         queryset=Project.objects.none(),
@@ -327,7 +327,7 @@ class ServiceTokenForm(forms.Form):
         ] = "Automation Service"
         self.fields[
             "oplog"
-        ].help_text = "Select the oplog this token can read from and write to"
+        ].help_text = "Select the log for this new token"
         self.fields["project_scope"].label = "Project Scope"
         self.fields[
             "project_scope"
@@ -408,7 +408,7 @@ class ServiceTokenForm(forms.Form):
                     """
                 ),
                 Row(
-                    HTML("{% include 'service_token_list_filters.html' with target='oplog' resource='oplog' only %}"),
+                    HTML("{% include 'service_token_list_filters.html' with target='oplog' resource='log' only %}"),
                     Column("oplog", css_class="col-12"),
                     css_class="row g-3",
                     css_id="service-token-oplog-row",
@@ -464,7 +464,7 @@ class ServiceTokenForm(forms.Form):
             return oplog
         if not oplog.user_can_edit(self.user):
             raise ValidationError(
-                "You do not have permission to create a service token for this oplog"
+                "You do not have permission to create a service token for this activity log"
             )
         return oplog
 
@@ -527,7 +527,7 @@ class ServiceTokenForm(forms.Form):
 
         if token_preset == ServiceTokenPreset.OPLOG_RW:
             if oplog is None:
-                self.add_error("oplog", "Select an oplog for an oplog read/write token")
+                self.add_error("oplog", "Select an activity log for a read/write token")
             cleaned_data["project_scope"] = ServiceTokenProjectScope.SELECTED
             cleaned_data["clients"] = Client.objects.none()
             cleaned_data["projects"] = Project.objects.none()
