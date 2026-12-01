@@ -270,6 +270,18 @@ class DomainListViewTests(TestCase):
             expired=True,
             auto_renew=False,
         )
+        cls.older_checkout_project = ProjectFactory(
+            end_date=timezone.now().date() + timedelta(days=30)
+        )
+        ProjectAssignmentFactory(project=cls.older_checkout_project, operator=cls.user)
+        HistoryFactory(
+            domain=cls.checked_out_domain,
+            client=cls.older_checkout_project.client,
+            project=cls.older_checkout_project,
+            operator=cls.user,
+            start_date=timezone.now().date() - timedelta(days=14),
+            end_date=cls.older_checkout_project.end_date,
+        )
         cls.checked_out_project = ProjectFactory(end_date=timezone.now().date() + timedelta(days=14))
         ProjectAssignmentFactory(project=cls.checked_out_project, operator=cls.user)
         HistoryFactory(
@@ -277,6 +289,7 @@ class DomainListViewTests(TestCase):
             client=cls.checked_out_project.client,
             project=cls.checked_out_project,
             operator=cls.user,
+            start_date=timezone.now().date() - timedelta(days=2),
             end_date=cls.checked_out_project.end_date,
         )
         cls.uri = reverse("shepherd:domains")

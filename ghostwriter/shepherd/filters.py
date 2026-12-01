@@ -15,7 +15,7 @@ from crispy_forms.bootstrap import (
     PrependedText,
 )
 from crispy_forms.helper import FormHelper
-from crispy_forms.layout import HTML, ButtonHolder, Column, Div, Layout, Row, Submit
+from crispy_forms.layout import Div, HTML, ButtonHolder, Column, Layout, Row, Submit
 
 # Ghostwriter Libraries
 from ghostwriter.modules.shared import search_tags
@@ -113,13 +113,13 @@ class DomainFilter(django_filters.FilterSet):
                             """
                         ),
                         Row(
-                            Column(
-                                InlineCheckboxes("domain_status"),
-                            ),
+                             Column(
+                                 InlineCheckboxes("domain_status"),
+                             ),
                             css_class="row g-3",
                         ),
                         HTML(
-                            """
+                          """
                           <label for="div_id_health_status" class-"mt-3">Health Status</label>
                           """
                         ),

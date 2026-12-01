@@ -845,7 +845,7 @@ class DomainListView(RoleBasedAccessControlMixin, ListView):
         latest_checkout = History.objects.filter(
             domain=OuterRef("pk"),
             project__in=Project.for_user(self.request.user),
-        ).order_by("-end_date", "-pk")
+        ).order_by("-start_date", "-pk")
         domains = (
             Domain.objects
             .select_related("domain_status", "whois_status", "health_status")
