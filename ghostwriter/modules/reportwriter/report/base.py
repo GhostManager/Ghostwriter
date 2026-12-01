@@ -2,8 +2,8 @@ from collections import ChainMap
 import copy
 from functools import partial
 import html
+from docform import RichText as DocxRichText
 from markupsafe import Markup
-from docxtpl import RichText as DocxRichText
 
 from ghostwriter.commandcenter.models import ExtraFieldSpec
 from ghostwriter.modules.custom_serializers import ReportDataSerializer
