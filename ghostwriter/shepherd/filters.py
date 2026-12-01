@@ -1,8 +1,5 @@
 """This contains all the model filters used by the Shepherd application."""
 
-# Standard Libraries
-from datetime import date
-
 # Django Imports
 from django import forms
 from django.db.models import Q
@@ -18,10 +15,9 @@ from crispy_forms.bootstrap import (
     PrependedText,
 )
 from crispy_forms.helper import FormHelper
-from crispy_forms.layout import Div, HTML, ButtonHolder, Column, Layout, Row, Submit
+from crispy_forms.layout import HTML, ButtonHolder, Column, Div, Layout, Row, Submit
 
 # Ghostwriter Libraries
-from ghostwriter.modules.custom_layout_object import SwitchToggle
 from ghostwriter.modules.shared import search_tags
 from ghostwriter.shepherd.models import Domain, DomainStatus, HealthStatus, ServerStatus
 
@@ -41,8 +37,6 @@ class DomainFilter(django_filters.FilterSet):
         Checkbox choice filter using :model:`shepherd.HealthStatus`
     ``domain_status``
         Checkbox choice filter using :model:`shepherd.DomainStatus`
-    ``exclude_expired``
-        Checkbox to exclude expired domains from search results
     ``tags``
         Search of the `tags` field
     """
@@ -78,12 +72,6 @@ class DomainFilter(django_filters.FilterSet):
         queryset=DomainStatus.objects.all(),
         widget=forms.CheckboxSelectMultiple,
         label="",
-    )
-
-    exclude_expired = django_filters.BooleanFilter(
-        label="Filter Expired",
-        method="filter_expired",
-        widget=forms.CheckboxInput,
     )
 
     class Meta:
@@ -125,20 +113,13 @@ class DomainFilter(django_filters.FilterSet):
                             """
                         ),
                         Row(
-                             Column(
-                                 InlineCheckboxes("domain_status"),
-                             ),
-                            css_class="row g-3",
-                        ),
-                        Row(
-                          Column(
-                              SwitchToggle("exclude_expired"),
-                              css_class="col-md-12 mb-3 library-filter-boolean",
-                          ),
+                            Column(
+                                InlineCheckboxes("domain_status"),
+                            ),
                             css_class="row g-3",
                         ),
                         HTML(
-                          """
+                            """
                           <label for="div_id_health_status" class-"mt-3">Health Status</label>
                           """
                         ),
@@ -168,14 +149,6 @@ class DomainFilter(django_filters.FilterSet):
     def search_tags(self, queryset, name, value):
         """Filter domains by tags."""
         return search_tags(queryset, value)
-
-    def filter_expired(self, queryset, name, value):
-        """
-        Choose to include or exclude expired domains in search results.
-        """
-        if value:
-            return queryset.filter(Q(expiration__gte=date.today()) | Q(auto_renew=True))
-        return queryset
 
     def search_name_and_category(self, queryset, name, value):
         """

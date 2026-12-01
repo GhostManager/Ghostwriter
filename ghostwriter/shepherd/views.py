@@ -11,7 +11,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core import serializers
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import OuterRef, Q, Subquery
 from django.http import HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.template.loader import render_to_string
@@ -842,10 +842,19 @@ class DomainListView(RoleBasedAccessControlMixin, ListView):
 
     def get_queryset(self):
         search_term = ""
+        latest_checkout = History.objects.filter(
+            domain=OuterRef("pk"),
+            project__in=Project.for_user(self.request.user),
+        ).order_by("-end_date", "-pk")
         domains = (
             Domain.objects
             .select_related("domain_status", "whois_status", "health_status")
             .prefetch_related("tags")
+            .annotate(
+                checkout_project_end=Subquery(
+                    latest_checkout.values("project__end_date")[:1]
+                )
+            )
         )
 
         # Build autocomplete list
@@ -882,7 +891,6 @@ class DomainListView(RoleBasedAccessControlMixin, ListView):
         data = request.GET.copy()
         if len(data) == 0:
             data["domain_status"] = 1
-            data["exclude_expired"] = True
         queryset = self.get_queryset()
         domains_filter = DomainFilter(data, queryset=queryset, request=self.request)
         tags = get_tags_for_queryset(queryset)

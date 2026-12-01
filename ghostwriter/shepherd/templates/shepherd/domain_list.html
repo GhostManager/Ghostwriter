@@ -1,6 +1,6 @@
 {% extends "base_generic.html" %}
 
-{% load crispy_forms_tags humanize bleach_tags static %}
+{% load crispy_forms_tags humanize bleach_tags static shepherd_tags %}
 
 {% block pagetitle %}Domain Library{% endblock %}
 
@@ -56,12 +56,11 @@
                 <th id="domain" class="align-middle text-start" data-no-hide>Domain</th>
                 <th class="align-middle text-start" data-internal-name="status">Status</th>
                 <th class="align-middle text-start" data-internal-name="health">Health</th>
+                <th class="align-middle text-start sorter-false" data-internal-name="categorization">Categorization</th>
                 <th class="align-middle text-start" data-internal-name="creation" data-hide-default>Purchase Date</th>
                 <th class="align-middle text-start" data-internal-name="expiration" data-hide-default>Expiration Date</th>
                 <th class="align-middle text-start" data-internal-name="age">Age (Days)</th>
-                <th class="align-middle sorter-sugar text-start" data-internal-name="expiry">Expiry</th>
                 <th class="align-middle text-start" data-internal-name="registrar" data-hide-default>Registrar</th>
-                <th class="align-middle text-start" data-internal-name="note" data-hide-default>Details</th>
                 <th class="align-middle text-start sorter-false" data-hide-default data-internal-name="tags">Tags</th>
                 <th class="align-middle text-end sorter-false" data-no-hide>Actions</th>
               </tr>
@@ -86,6 +85,11 @@
                       <span class="library-tag library-tag-info">
                         <i class="fas fa-pause-circle" aria-hidden="true"></i>Checked Out
                       </span>
+                      {% if domain.checkout_project_end %}
+                        <span class="d-block small text-body-secondary mt-1">
+                          <i class="far fa-calendar-alt me-1" aria-hidden="true"></i>Project ends {{ domain.checkout_project_end|date:"DATE_FORMAT" }}
+                        </span>
+                      {% endif %}
                     </td>
                   {% elif domain.domain_status.domain_status == "Burned" or domain.domain_status.domain_status == "Expired" %}
                     <td class="align-middle text-start" data-label="Status">
@@ -115,6 +119,17 @@
                       </span>
                     {% endif %}
                   </td>
+                  <td class="align-middle text-start" data-label="Categorization">
+                    {% with categories=domain.categorization|category_values %}
+                      {% if categories %}
+                        {% for category in categories %}
+                          <span class="library-tag library-tag-neutral mb-1">{{ category|bleach|title }}</span>
+                        {% endfor %}
+                      {% else %}
+                        <span class="library-tag library-tag-neutral">Not categorized</span>
+                      {% endif %}
+                    {% endwith %}
+                  </td>
                   <td class="align-middle text-start" data-label="Purchase Date">{{ domain.creation }}</td>
                   <td class="align-middle text-start" data-label="Expiration Date">{{ domain.expiration }}</td>
                   <td class="align-middle text-start" data-label="Age">
@@ -122,23 +137,7 @@
                       <i class="fas fa-hourglass-start" aria-hidden="true"></i>{{ domain.get_domain_age_display }}
                     </span>
                   </td>
-                  <td class="align-middle text-start" data-label="Expiry">
-                    {% if domain.is_expired %}
-                      <span class="library-tag library-tag-danger library-tag-date">
-                        <i class="fas fa-calendar-times" aria-hidden="true"></i>{{ domain.expiration|date:"d M Y" }}
-                      </span>
-                    {% elif domain.may_expire_soon %}
-                      <span class="library-tag library-tag-warning library-tag-date">
-                        <i class="fas fa-hourglass-half" aria-hidden="true"></i>{{ domain.expiration|date:"d M Y" }}
-                      </span>
-                    {% else %}
-                      <span class="library-tag library-tag-success library-tag-date">
-                        <i class="far fa-calendar-check" aria-hidden="true"></i>{{ domain.expiration|date:"d M Y" }}
-                      </span>
-                    {% endif %}
-                  </td>
                   <td class="align-middle text-start" data-label="Registrar">{{ domain.registrar }}</td>
-                  <td class="align-middle text-start" data-label="Details">{{ domain.note|bleach }}</td>
                   <td class="align-middle text-start" data-label="Tags">
                     {% for tag in domain.tags.all %}<span class="library-tag library-tag-neutral mb-1">{{ tag.name }}</span>{% endfor %}
                   </td>
@@ -192,8 +191,8 @@
           },
           headers: {
             2: {sorter: 'digit'},
-            3: {sorter: 'sugar'},
-            4: {sorter: false}
+            4: {sorter: 'sugar'},
+            5: {sorter: false}
           }
         }
       );
