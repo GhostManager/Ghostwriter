@@ -59,7 +59,7 @@ class ReportSandboxedEnvironment(jinja2.sandbox.ImmutableSandboxedEnvironment):
 
     _blocked_object_module_prefixes = (
         "docx.",
-        "docxtpl.",
+        "docform.",
     )
 
     _safe_builtin_method_owner_types = (
