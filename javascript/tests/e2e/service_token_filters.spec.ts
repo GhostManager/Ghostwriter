@@ -34,15 +34,21 @@ test.beforeEach(async ({ page }) => {
             <div id="service-token-oplog-row">
                 <div data-token-filter="logs" hidden>
                     <input type="search" aria-label="Filter log choices" aria-controls="id_oplog">
-                    <button type="button" disabled>Clear filter</button>
+                    <button type="button" disabled>Reset filters</button>
+                    <select aria-label="Project status">
+                        <option value="active" selected>Active</option>
+                        <option value="completed">Completed</option>
+                        <option value="">All projects</option>
+                    </select>
                     <div role="status"></div>
                     <div data-filter-hint>The choices below update as you type.</div>
                 </div>
                 <label for="id_oplog">Operation log</label>
                 <select id="id_oplog" name="oplog">
                     <option value="">Select a log</option>
-                    <option value="1">Initial Access : Acme (EMBER)</option>
-                    <option value="2">Evidence Review : Beacon (HARBOR)</option>
+                    <option value="1" data-project-status="active">Initial Access : Acme (EMBER)</option>
+                    <option value="2" data-project-status="active">Evidence Review : Beacon (HARBOR)</option>
+                    <option value="3" data-project-status="completed">Closeout : Acme (VAULT)</option>
                 </select>
             </div>
             <div id="service-token-projects-row">
@@ -96,7 +102,7 @@ test("a sole log match fills an empty picker and never replaces a manual choice"
     });
     const choices = page.locator("#id_oplog");
     const filters = page.locator('[data-token-filter="logs"]');
-    const clear = filters.getByRole("button", { name: "Clear filter" });
+    const clear = filters.getByRole("button", { name: "Reset filters" });
     const count = page.locator('label[for="id_oplog"] + [role="status"]');
     await expect(clear).toBeDisabled();
     await expect(choices).toHaveValue("");
@@ -134,6 +140,39 @@ test("a sole log match fills an empty picker and never replaces a manual choice"
     await expect(clear).toBeDisabled();
     await expect(choices.locator("option")).toHaveCount(3);
     await expect(choices).toHaveValue("2");
+});
+
+test("log status defaults to active and can reveal logs on completed projects", async ({
+    page,
+}) => {
+    const filters = page.locator('[data-token-filter="logs"]');
+    const status = filters.getByRole("combobox", { name: "Project status" });
+    const search = filters.getByRole("searchbox", {
+        name: "Filter log choices",
+    });
+    const choices = page.getByRole("combobox", { name: "Operation log" });
+    const completed = choices.locator('option[value="3"]');
+
+    await expect(status).toHaveValue("active");
+    await expect(completed).toHaveCount(0);
+    await search.fill("vault");
+    await expect(choices).toHaveValue("");
+
+    await status.selectOption({ label: "All projects" });
+    await expect(completed).toHaveCount(1);
+    await expect(choices).toHaveValue("3");
+    await search.clear();
+    await expect(choices.locator("option")).toHaveCount(4);
+
+    await status.selectOption("completed");
+    await expect(choices.locator("option")).toHaveText([
+        "Select a log",
+        "Closeout : Acme (VAULT)",
+    ]);
+    await choices.selectOption("3");
+    await filters.getByRole("button", { name: "Reset filters" }).click();
+    await expect(status).toHaveValue("active");
+    await expect(choices).toHaveValue("3");
 });
 
 test("project search combines with status and preserves selections for submission", async ({

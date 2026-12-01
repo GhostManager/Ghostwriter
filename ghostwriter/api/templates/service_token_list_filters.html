@@ -1,20 +1,20 @@
 <div class="col-12" data-token-filter="{{ resource }}s" hidden>
     <div class="row g-3">
-        <div class="{% if target == 'projects' %}col-sm-8{% else %}col-12{% endif %}">
+        <div class="{% if show_project_status %}col-sm-8{% else %}col-12{% endif %}">
             <label class="form-label" for="service-token-{{ target }}-search">Filter {{ resource }} choices</label>
             <span class="library-result-count text-nowrap ms-2 mb-2 align-middle" role="status"></span>
             <div class="input-group">
                 <input type="search" class="form-control" id="service-token-{{ target }}-search"
                        aria-controls="id_{{ target }}" aria-describedby="service-token-{{ target }}-filter-help" autocomplete="off"
                        placeholder="{% if target == 'oplog' %}Log name, client, or project{% elif target == 'projects' %}Client or project{% else %}Client name{% endif %}">
-                <button type="button" class="btn btn-outline-secondary" disabled>{% if target == 'projects' %}Reset filters{% else %}Clear filter{% endif %}</button>
+                <button type="button" class="btn btn-outline-secondary" disabled>{% if show_project_status %}Reset filters{% else %}Clear filter{% endif %}</button>
             </div>
             <div class="form-text" id="service-token-{{ target }}-filter-help" data-filter-hint>The choices below update as you type.</div>
         </div>
-        {% if target == 'projects' %}
+        {% if show_project_status %}
             <div class="col-sm-4">
-                <label class="form-label" for="service-token-project-status">Project status</label>
-                <select class="form-select" id="service-token-project-status" aria-controls="id_projects">
+                <label class="form-label" for="service-token-{{ target }}-project-status">Project status</label>
+                <select class="form-select" id="service-token-{{ target }}-project-status" aria-controls="id_{{ target }}">
                     <option value="active" selected>Active</option>
                     <option value="completed">Completed</option>
                     <option value="">All projects</option>

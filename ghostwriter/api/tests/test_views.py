@@ -5214,7 +5214,7 @@ class ServiceTokenCreateTests(TestCase):
         self.assertIn(self.existing_principal, queryset)
         self.assertNotIn(inactive_principal, queryset)
 
-    def test_get_oplog_choices_only_include_active_projects(self):
+    def test_get_oplog_choices_include_accessible_completed_projects(self):
         completed_project = self.oplog.project
         completed_project.complete = True
         completed_project.save(update_fields=["complete"])
@@ -5231,7 +5231,7 @@ class ServiceTokenCreateTests(TestCase):
                 self.assertEqual(response.status_code, 200)
                 oplogs = list(response.context["form"].fields["oplog"].queryset)
                 self.assertIn(self.second_oplog, oplogs)
-                self.assertNotIn(self.oplog, oplogs)
+                self.assertIn(self.oplog, oplogs)
                 self.assertNotIn(projectless_oplog, oplogs)
                 self.assertEqual(unassigned_oplog in oplogs, role != "user")
 
@@ -5262,7 +5262,7 @@ class ServiceTokenCreateTests(TestCase):
 
         response = self.client_auth.get(self.uri)
 
-        self.assertContains(response, 'aria-controls="id_oplog"')
+        self.assertContains(response, 'aria-controls="id_oplog"', count=2)
         self.assertContains(response, 'aria-controls="id_projects"', count=2)
         self.assertContains(response, 'aria-controls="id_clients"')
         self.assertContains(response, "Filter log choices")
@@ -5274,8 +5274,13 @@ class ServiceTokenCreateTests(TestCase):
         self.assertContains(response, "The choices below update as you type.", count=3)
         self.assertContains(response, "Clear filter")
         self.assertContains(response, "Reset filters")
-        self.assertContains(response, '<option value="active" selected>Active</option>', html=True)
-        self.assertContains(response, '<option value="">All projects</option>', html=True)
+        self.assertContains(response, '<option value="active" selected>Active</option>', count=2, html=True)
+        self.assertContains(response, '<option value="">All projects</option>', count=2, html=True)
+        for log, status in ((self.oplog, "completed"), (self.second_oplog, "active")):
+            self.assertInHTML(
+                format_html('<option value="{}" data-project-status="{}">{}</option>', log.pk, status, log),
+                str(response.context["form"]["oplog"]),
+            )
         for project, status in ((completed_project, "completed"), (self.second_oplog.project, "active")):
             self.assertInHTML(
                 format_html('<option value="{}" data-project-status="{}">{}</option>', project.pk, status, project),
@@ -5319,7 +5324,7 @@ class ServiceTokenCreateTests(TestCase):
         self.assertEqual(obj.service_principal, self.existing_principal)
         self.assertEqual(obj.get_allowed_oplog_id(), self.second_oplog.id)
 
-    def test_post_data_rejects_oplog_after_project_completion(self):
+    def test_post_data_creates_token_for_log_on_completed_project(self):
         project = self.oplog.project
         project.complete = True
         project.save(update_fields=["complete"])
@@ -5335,9 +5340,9 @@ class ServiceTokenCreateTests(TestCase):
             },
         )
 
-        self.assertEqual(response.status_code, 200)
-        self.assertTrue(response.context["form"].has_error("oplog", "invalid_choice"))
-        self.assertFalse(ServiceToken.objects.filter(name="Completed Project Token").exists())
+        self.assertRedirects(response, self.redirect_uri)
+        token = ServiceToken.objects.get(name="Completed Project Token")
+        self.assertEqual(token.get_allowed_oplog_id(), self.oplog.id)
 
     def test_post_data_reuses_existing_principal_name(self):
         response = self.client_auth.post(

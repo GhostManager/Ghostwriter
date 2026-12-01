@@ -196,13 +196,20 @@ class TokenExpiryForm(forms.Form):
         return expiry_date
 
 
-class ServiceTokenProjectSelect(forms.SelectMultiple):
-    """Expose project completion to the service token form's list filter."""
+class ServiceTokenProjectStatusSelect(forms.Select):
+    """Expose the project status of a log or project option."""
 
     def create_option(self, name, value, label, selected, index, subindex=None, attrs=None):
         option = super().create_option(name, value, label, selected, index, subindex, attrs)
-        option["attrs"]["data-project-status"] = "completed" if value.instance.complete else "active"
+        if value:
+            instance = value.instance
+            project = instance.project if isinstance(instance, Oplog) else instance
+            option["attrs"]["data-project-status"] = "completed" if project.complete else "active"
         return option
+
+
+class ServiceTokenProjectSelect(ServiceTokenProjectStatusSelect, forms.SelectMultiple):
+    """Allow selecting multiple projects with status filtering."""
 
 
 class ServiceTokenForm(forms.Form):
@@ -241,7 +248,11 @@ class ServiceTokenForm(forms.Form):
         validators=[validate_no_control_characters],
     )
     oplog = forms.ModelChoiceField(
-        label="Operation log", queryset=Oplog.objects.none(), empty_label="Select a log", required=False
+        label="Operation log",
+        queryset=Oplog.objects.none(),
+        empty_label="Select a log",
+        required=False,
+        widget=ServiceTokenProjectStatusSelect,
     )
     projects = forms.ModelMultipleChoiceField(
         queryset=Project.objects.none(),
@@ -286,7 +297,7 @@ class ServiceTokenForm(forms.Form):
         self.fields["service_principal"].empty_label = "Create a New Service Principal"
         self.fields["oplog"].queryset = (
             Oplog.for_user(user)
-            .filter(project__complete=False)
+            .filter(project__isnull=False)
             .select_related("project", "project__client", "project__project_type")
         )
         self.fields["projects"].queryset = (
@@ -408,7 +419,7 @@ class ServiceTokenForm(forms.Form):
                     """
                 ),
                 Row(
-                    HTML("{% include 'service_token_list_filters.html' with target='oplog' resource='log' only %}"),
+                    HTML("{% include 'service_token_list_filters.html' with target='oplog' resource='log' show_project_status=True only %}"),
                     Column("oplog", css_class="col-12"),
                     css_class="row g-3",
                     css_id="service-token-oplog-row",
@@ -425,7 +436,7 @@ class ServiceTokenForm(forms.Form):
                     css_id="service-token-clients-row",
                 ),
                 Row(
-                    HTML("{% include 'service_token_list_filters.html' with target='projects' resource='project' only %}"),
+                    HTML("{% include 'service_token_list_filters.html' with target='projects' resource='project' show_project_status=True only %}"),
                     Column("projects", css_class="col-12"),
                     css_class="row g-3",
                     css_id="service-token-projects-row",
