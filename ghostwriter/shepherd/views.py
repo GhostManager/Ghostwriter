@@ -11,7 +11,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core import serializers
 from django.db import transaction
-from django.db.models import OuterRef, Q, Subquery
+from django.db.models import Case, DateField, OuterRef, Q, Subquery, When
 from django.http import HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.template.loader import render_to_string
@@ -842,17 +842,27 @@ class DomainListView(RoleBasedAccessControlMixin, ListView):
 
     def get_queryset(self):
         search_term = ""
-        latest_checkout = History.objects.filter(
-            domain=OuterRef("pk"),
-            project__in=Project.for_user(self.request.user),
-        ).order_by("-start_date", "-pk")
+        # Select the current checkout before applying project-view permissions so an
+        # older accessible project cannot supply a stale checkout date.
+        latest_checkout = History.objects.filter(domain=OuterRef("pk")).order_by("-pk")
+        viewable_project_ids = Project.for_user(self.request.user).order_by().values("pk")
         domains = (
             Domain.objects
             .select_related("domain_status", "whois_status", "health_status")
             .prefetch_related("tags")
             .annotate(
-                checkout_project_end=Subquery(
-                    latest_checkout.values("project__end_date")[:1]
+                checkout_end_date=Subquery(latest_checkout.values("end_date")[:1]),
+                checkout_project_id=Subquery(latest_checkout.values("project_id")[:1]),
+            )
+            .annotate(
+                checkout_project_end=Case(
+                    When(
+                        Q(checkout_end_date__gte=date.today())
+                        & Q(checkout_project_id__in=viewable_project_ids),
+                        then=Subquery(latest_checkout.values("project__end_date")[:1]),
+                    ),
+                    default=None,
+                    output_field=DateField(),
                 )
             )
         )
@@ -899,6 +909,7 @@ class DomainListView(RoleBasedAccessControlMixin, ListView):
             "shepherd/domain_list.html",
             {
                 "filter": domains_filter,
+                "has_domains": queryset.exists(),
                 "autocomplete": self.autocomplete,
                 "tag_autocomplete_data": list(tags.values_list("name", flat=True)),
                 "tags": tags,

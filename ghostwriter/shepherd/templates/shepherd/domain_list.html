@@ -32,7 +32,7 @@
     <section class="library-results domain-library-results" aria-label="Domains">
       {% if filter.qs|length == 0 %}
         <div class="empty-state m-3">
-          {% if request.GET %}
+          {% if has_domains %}
             <p class="empty-state-title">No matching domains</p>
             <p class="empty-state-description">Try broadening your filters or reset them to view the domain catalog.</p>
             <a class="btn btn-outline-secondary btn-sm mt-3" href="{% url 'shepherd:domains' %}">Reset filters</a>

@@ -461,8 +461,50 @@ class DomainListViewTests(TestCase):
             date_format(self.checked_out_project.end_date, "DATE_FORMAT"),
         )
 
+    def test_checked_out_domain_uses_most_recent_checkout(self):
+        unavailable_status = DomainStatusFactory._meta.model.objects.get(domain_status="Unavailable")
+        domain = DomainFactory(name="rechecked-out.example", domain_status=unavailable_status)
+        older_project = ProjectFactory(
+            start_date=timezone.now().date() + timedelta(days=14),
+            end_date=timezone.now().date() + timedelta(days=60),
+        )
+        current_project = ProjectFactory(
+            start_date=timezone.now().date() - timedelta(days=14),
+            end_date=timezone.now().date() + timedelta(days=45),
+        )
+        ProjectAssignmentFactory(project=older_project, operator=self.user)
+        ProjectAssignmentFactory(project=current_project, operator=self.user)
+        HistoryFactory(
+            domain=domain,
+            client=older_project.client,
+            project=older_project,
+            operator=self.user,
+            start_date=older_project.start_date,
+            end_date=older_project.end_date,
+        )
+        HistoryFactory(
+            domain=domain,
+            client=current_project.client,
+            project=current_project,
+            operator=self.user,
+            start_date=current_project.start_date,
+            end_date=current_project.end_date,
+        )
+
+        response = self.client_auth.get(f"{self.uri}?domain_status=2")
+
+        self.assertContains(
+            response,
+            date_format(current_project.end_date, "DATE_FORMAT"),
+        )
+        self.assertNotContains(
+            response,
+            date_format(older_project.end_date, "DATE_FORMAT"),
+        )
+
     def test_checked_out_domain_hides_inaccessible_project_end_date(self):
         user = UserFactory(password=PASSWORD)
+        ProjectAssignmentFactory(project=self.older_checkout_project, operator=user)
         client = Client()
         self.assertTrue(client.login(username=user.username, password=PASSWORD))
 
@@ -470,7 +512,38 @@ class DomainListViewTests(TestCase):
 
         self.assertNotContains(response, "Project ends")
 
+    def test_checked_out_domain_hides_completed_project_end_date(self):
+        unavailable_status = DomainStatusFactory._meta.model.objects.get(domain_status="Unavailable")
+        completed_project = ProjectFactory(end_date=timezone.now().date() - timedelta(days=1))
+        ProjectAssignmentFactory(project=completed_project, operator=self.user)
+        completed_domain = DomainFactory(
+            name="completed-checkout.example",
+            domain_status=unavailable_status,
+        )
+        HistoryFactory(
+            domain=completed_domain,
+            client=completed_project.client,
+            project=completed_project,
+            operator=self.user,
+            start_date=timezone.now().date() - timedelta(days=7),
+            end_date=completed_project.end_date,
+        )
+
+        response = self.client_auth.get(f"{self.uri}?domain_status=2")
+
+        self.assertNotContains(
+            response,
+            date_format(completed_project.end_date, "DATE_FORMAT"),
+        )
+
     def test_empty_library_and_empty_filter_have_distinct_messages(self):
+        DomainFactory._meta.model.objects.exclude(pk=self.checked_out_domain.pk).delete()
+
+        response = self.client_auth.get(self.uri)
+
+        self.assertContains(response, "No matching domains")
+        self.assertNotContains(response, "No domains yet")
+
         DomainFactory._meta.model.objects.all().delete()
 
         response = self.client_auth.get(self.uri)
