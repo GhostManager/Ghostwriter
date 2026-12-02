@@ -898,6 +898,7 @@ class DomainListView(RoleBasedAccessControlMixin, ListView):
 
     def get(self, request, *args, **kwarg):
         # If user has not submitted a filter, default showing available domains with expiry dates in the future
+        has_domains = Domain.objects.exists()
         data = request.GET.copy()
         if len(data) == 0:
             data["domain_status"] = 1
@@ -909,7 +910,7 @@ class DomainListView(RoleBasedAccessControlMixin, ListView):
             "shepherd/domain_list.html",
             {
                 "filter": domains_filter,
-                "has_domains": queryset.exists(),
+                "has_domains": has_domains,
                 "autocomplete": self.autocomplete,
                 "tag_autocomplete_data": list(tags.values_list("name", flat=True)),
                 "tags": tags,
