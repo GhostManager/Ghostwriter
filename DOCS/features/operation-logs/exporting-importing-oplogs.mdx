@@ -5,11 +5,18 @@ description: "Exporting and importing activity log data"
 
 ### Exporting
 
-You can export a log to a csv file by navigating to the log list view and clicking the _Export_ button next to the log you wish to export.
+You can export a log as a CSV or JSON file. For a quick download, navigate to the log list view and click one of the export actions in the _Export_ column next to the log you wish to export. The first action downloads a CSV file, and the second downloads a JSON file.
 
 <Frame>
   <img src="/images/features/image-43.avif" alt=""/>
 </Frame>
+
+For more options, open the log, click the _More actions_ menu (the ellipsis button), and select _Export Entries_. In the export dialog, choose CSV or JSON under _Export format_ and select what to include:
+
+* _Include terminal recordings_ and _Include linked evidence files_ package the export file and the attachments in a ZIP archive, along with a `manifest.json` file that maps each entry to its files.
+* _Include command output_ adds each entry's command output to the export.
+
+Click _Download_ to export the log. Command output is omitted from exports unless you select _Include command output_, so the quick download actions in the log list never include it. In CSV exports, Ghostwriter escapes newlines and terminal control characters in command output to keep each entry on a single line.
 
 ### Importing
 
