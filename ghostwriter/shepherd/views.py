@@ -897,7 +897,7 @@ class DomainListView(RoleBasedAccessControlMixin, ListView):
         return domains
 
     def get(self, request, *args, **kwarg):
-        # If user has not submitted a filter, default showing available domains with expiry dates in the future
+        # Default to Available only when no filters were submitted. An empty search shows all statuses.
         has_domains = Domain.objects.exists()
         data = request.GET.copy()
         if len(data) == 0:

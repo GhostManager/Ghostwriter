@@ -328,8 +328,6 @@ class DomainListViewTests(TestCase):
         self.assertContains(response, "library-table library-table-wide")
         self.assertContains(response, 'data-internal-name="health">Health</th>')
         self.assertContains(response, "library-tag library-tag-success")
-        self.assertContains(response, "library-tag library-tag-neutral library-tag-date")
-        self.assertContains(response, 'class="fas fa-hourglass-start"')
         self.assertContains(response, 'class="column-picker-toggle collapsed"')
         self.assertContains(response, 'data-internal-name="categorization">Categorization</th>')
         self.assertContains(response, 'data-1p-ignore="true"', count=2)
@@ -340,6 +338,46 @@ class DomainListViewTests(TestCase):
         self.assertNotContains(response, 'data-internal-name="expiry"')
         self.assertNotContains(response, 'data-internal-name="note"')
         self.assertContains(response, "5: {sorter: 'sugar'}")
+
+    def test_checked_out_status_uses_slate_badge_and_age_is_plain_text(self):
+        response = self.client_auth.get(self.uri, {"domain_status": self.checked_out_domain.domain_status_id})
+        self.assertEqual(response.status_code, 200)
+        page = BeautifulSoup(response.content, "html.parser")
+        status = page.select_one('td[data-label="Status"] .library-tag-slate')
+        self.assertEqual(status.get_text(strip=True), "Checked Out")
+        self.assertEqual(page.select_one('th[data-internal-name="age"]').get_text(strip=True), "Age")
+        age = page.select_one('td[data-label="Age"]')
+        self.assertEqual(age.get_text(strip=True), self.checked_out_domain.get_domain_age_display())
+        self.assertIsNone(age.find())
+
+    def test_expiration_column_is_visible_by_default_and_highlights_dates(self):
+        today = date.today()
+        available_status = DomainStatusFactory._meta.model.objects.get(domain_status="Available")
+        for days_until_expiration, auto_renew, badge, label in (
+            (-1, False, "library-tag-danger", "Expired"),
+            (30, False, "library-tag-warning", "Expiring soon"),
+            (31, False, "library-tag-neutral", None),
+            (7, True, "library-tag-neutral", None),
+        ):
+            with self.subTest(days_until_expiration=days_until_expiration, auto_renew=auto_renew):
+                expiration = today + timedelta(days=days_until_expiration)
+                domain = DomainFactory(expiration=expiration, auto_renew=auto_renew, domain_status=available_status)
+                response = self.client_auth.get(self.uri, {"domain": domain.name})
+                self.assertEqual(response.status_code, 200)
+                page = BeautifulSoup(response.content, "html.parser")
+                header = page.select_one('th[data-internal-name="expiration"]')
+                self.assertFalse(header.has_attr("data-hide-default"))
+                purchase_date = page.select_one('td[data-label="Purchase Date"] time.library-tag-neutral')
+                self.assertEqual(purchase_date["datetime"], domain.creation.isoformat())
+                displayed_date = page.select_one('td[data-label="Expiration Date"] time')
+                self.assertEqual(displayed_date["datetime"], expiration.isoformat())
+                self.assertEqual(displayed_date.get_text(strip=True), date_format(expiration, "DATE_FORMAT"))
+                self.assertIn("library-tag-date", displayed_date["class"])
+                self.assertIn(badge, displayed_date["class"])
+                if label:
+                    self.assertEqual(displayed_date.find("i")["aria-label"], label)
+                else:
+                    self.assertIsNone(displayed_date.find("i"))
 
     def test_custom_context_exists(self):
         response = self.client_auth.get(self.uri)
@@ -439,7 +477,7 @@ class DomainListViewTests(TestCase):
 
         self.assertContains(
             response,
-            '<span class="library-tag library-tag-neutral">Not categorized</span>',
+            '<span class="text-body-secondary">Not categorized</span>',
         )
 
     def test_view_escapes_category_tags(self):
@@ -456,6 +494,9 @@ class DomainListViewTests(TestCase):
         response = self.client_auth.get(f"{self.uri}?domain_status=2")
 
         self.assertContains(response, "Project ends")
+        page = BeautifulSoup(response.content, "html.parser")
+        project_end = page.select_one('td[data-label="Status"] time.library-tag-neutral')
+        self.assertEqual(project_end["datetime"], self.checked_out_project.end_date.isoformat())
         self.assertContains(
             response,
             date_format(self.checked_out_project.end_date, "DATE_FORMAT"),
@@ -535,6 +576,19 @@ class DomainListViewTests(TestCase):
             response,
             date_format(completed_project.end_date, "DATE_FORMAT"),
         )
+
+    def test_view_all_domains_includes_checked_out_domains(self):
+        DomainFactory._meta.model.objects.exclude(pk=self.checked_out_domain.pk).delete()
+
+        response = self.client_auth.get(self.uri)
+        self.assertContains(response, "No matching domains")
+        page = BeautifulSoup(response.content, "html.parser")
+        action = page.find("a", string="View all domains")
+        self.assertIsNotNone(action)
+
+        response = self.client_auth.get(action["href"])
+        self.assertContains(response, self.checked_out_domain.name)
+        self.assertNotContains(response, "No matching domains")
 
     def test_empty_library_and_empty_filter_have_distinct_messages(self):
         DomainFactory._meta.model.objects.exclude(pk=self.checked_out_domain.pk).delete()

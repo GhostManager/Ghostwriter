@@ -34,8 +34,8 @@
         <div class="empty-state m-3">
           {% if has_domains %}
             <p class="empty-state-title">No matching domains</p>
-            <p class="empty-state-description">Try broadening your filters or reset them to view the domain catalog.</p>
-            <a class="btn btn-outline-secondary btn-sm mt-3" href="{% url 'shepherd:domains' %}">Reset filters</a>
+            <p class="empty-state-description">Try broadening your filters or view the full domain catalog.</p>
+            <a class="btn btn-outline-secondary btn-sm mt-3" href="{% url 'shepherd:domains' %}?domain=">View all domains</a>
           {% else %}
             <p class="empty-state-title">No domains yet</p>
             <p class="empty-state-description">Create the first domain to make it available for project use.</p>
@@ -58,8 +58,8 @@
                 <th class="align-middle text-start" data-internal-name="health">Health</th>
                 <th class="align-middle text-start sorter-false" data-internal-name="categorization">Categorization</th>
                 <th class="align-middle text-start" data-internal-name="creation" data-hide-default>Purchase Date</th>
-                <th class="align-middle text-start" data-internal-name="expiration" data-hide-default>Expiration Date</th>
-                <th class="align-middle text-start" data-internal-name="age">Age (Days)</th>
+                <th class="align-middle text-start" data-internal-name="expiration">Expiration Date</th>
+                <th class="align-middle text-start" data-internal-name="age">Age</th>
                 <th class="align-middle text-start" data-internal-name="registrar" data-hide-default>Registrar</th>
                 <th class="align-middle text-start sorter-false" data-hide-default data-internal-name="tags">Tags</th>
                 <th class="align-middle text-end sorter-false" data-no-hide>Actions</th>
@@ -82,12 +82,14 @@
                     </td>
                   {% elif domain.domain_status.domain_status == "Unavailable" %}
                     <td class="align-middle text-start" data-label="Status">
-                      <span class="library-tag library-tag-info">
+                      <span class="library-tag library-tag-slate">
                         <i class="fas fa-pause-circle" aria-hidden="true"></i>Checked Out
                       </span>
                       {% if domain.checkout_project_end %}
                         <span class="d-block small text-body-secondary mt-1">
-                          <i class="far fa-calendar-alt me-1" aria-hidden="true"></i>Project ends {{ domain.checkout_project_end|date:"DATE_FORMAT" }}
+                          Project ends
+                          <time class="library-tag library-tag-neutral library-tag-date"
+                                datetime="{{ domain.checkout_project_end|date:'Y-m-d' }}">{{ domain.checkout_project_end }}</time>
                         </span>
                       {% endif %}
                     </td>
@@ -126,16 +128,30 @@
                           <span class="library-tag library-tag-neutral mb-1">{{ category|bleach|title }}</span>
                         {% endfor %}
                       {% else %}
-                        <span class="library-tag library-tag-neutral">Not categorized</span>
+                        <span class="text-body-secondary">Not categorized</span>
                       {% endif %}
                     {% endwith %}
                   </td>
-                  <td class="align-middle text-start" data-label="Purchase Date">{{ domain.creation }}</td>
-                  <td class="align-middle text-start" data-label="Expiration Date">{{ domain.expiration }}</td>
-                  <td class="align-middle text-start" data-label="Age">
-                    <span class="library-tag library-tag-neutral library-tag-date">
-                      <i class="fas fa-hourglass-start" aria-hidden="true"></i>{{ domain.get_domain_age_display }}
-                    </span>
+                  <td class="align-middle text-start" data-label="Purchase Date">
+                    <time class="library-tag library-tag-neutral library-tag-date"
+                          datetime="{{ domain.creation|date:'Y-m-d' }}">{{ domain.creation }}</time>
+                  </td>
+                  <td class="align-middle text-start" data-label="Expiration Date">
+                    {% if domain.is_expired %}
+                      <time class="library-tag library-tag-danger library-tag-date" datetime="{{ domain.expiration|date:'Y-m-d' }}">
+                        <i class="fas fa-calendar-times" role="img" aria-label="Expired" title="Expired"></i>{{ domain.expiration }}
+                      </time>
+                    {% elif domain.is_expiring_soon %}
+                      <time class="library-tag library-tag-warning library-tag-date" datetime="{{ domain.expiration|date:'Y-m-d' }}">
+                        <i class="fas fa-hourglass-half" role="img" aria-label="Expiring soon" title="Expiring soon"></i>{{ domain.expiration }}
+                      </time>
+                    {% else %}
+                      <time class="library-tag library-tag-neutral library-tag-date"
+                            datetime="{{ domain.expiration|date:'Y-m-d' }}">{{ domain.expiration }}</time>
+                    {% endif %}
+                  </td>
+                  <td class="align-middle text-start library-tag-date" data-label="Age">
+                    {{ domain.get_domain_age_display }}
                   </td>
                   <td class="align-middle text-start" data-label="Registrar">{{ domain.registrar }}</td>
                   <td class="align-middle text-start" data-label="Tags">
