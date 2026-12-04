@@ -2,6 +2,7 @@ import { faXmark } from "@fortawesome/free-solid-svg-icons/faXmark";
 import { faComment } from "@fortawesome/free-solid-svg-icons/faComment";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { Editor } from "@tiptap/core";
+import type { Mark } from "@tiptap/pm/model";
 import { useEditorState } from "@tiptap/react";
 import { useEffect, useId, useRef, useState } from "react";
 import ReactModal from "react-modal";
@@ -13,6 +14,10 @@ function getCurrentUsername(): string {
         document.getElementById("yjs-username")?.textContent?.trim() ??
         "Unknown"
     );
+}
+
+function commentKey(entry: CommentEntry): string {
+    return JSON.stringify([entry.author, entry.timestamp]);
 }
 
 function formatTimestamp(iso: string): string {
@@ -134,6 +139,7 @@ export default function CommentButton({ editor }: { editor: Editor }) {
 
     const [existingThread, setExistingThread] = useState(false);
 
+    const openedComments = useRef<CommentEntry[]>([]);
     // Map the target through document changes while the modal is open.
     const savedRange = useRef<{ from: number; to: number } | null>(null);
 
@@ -179,7 +185,9 @@ export default function CommentButton({ editor }: { editor: Editor }) {
                 const { from, to } = editor.state.selection;
                 savedRange.current = { from, to };
                 const attrs = editor.getAttributes("gwComment");
-                setComments((attrs.comments as CommentEntry[]) ?? []);
+                openedComments.current =
+                    (attrs.comments as CommentEntry[]) ?? [];
+                setComments(openedComments.current);
                 setResolved((attrs.resolved as boolean) ?? false);
                 setNewComment("");
                 setExistingThread(true);
@@ -200,20 +208,91 @@ export default function CommentButton({ editor }: { editor: Editor }) {
         },
     });
 
-    // Apply or remove the gwComment mark directly via ProseMirror transaction
-    function applyComment(entries: CommentEntry[], res: boolean) {
-        const range = savedRange.current;
+    function applyComment(action: "save" | "toggle" | "remove") {
+        let range = savedRange.current;
+        const { doc, schema, tr } = editor.state;
+        const markType = schema.marks.gwComment;
+        let entries: CommentEntry[] = [];
+        let currentResolved = false;
+
+        if (existingThread) {
+            const original = new Map(
+                openedComments.current.map((entry) => [
+                    commentKey(entry),
+                    entry,
+                ])
+            );
+            const draft = new Map(
+                comments.map((entry) => [commentKey(entry), entry])
+            );
+            const threads: { from: number; to: number; mark: Mark }[] = [];
+            // Yjs can replace the entire editor document in a single transaction.
+            // Find the same thread by its entries when position mapping loses the range.
+            doc.descendants((node, pos) => {
+                if (!node.isInline) return;
+                const mark = node.marks.find(
+                    (candidate) =>
+                        candidate.type === markType &&
+                        (candidate.attrs.comments as CommentEntry[]).some(
+                            (entry) => original.has(commentKey(entry))
+                        )
+                );
+                if (!mark) return;
+                const previous = threads[threads.length - 1];
+                if (previous?.to === pos && previous.mark.eq(mark)) {
+                    previous.to += node.nodeSize;
+                } else {
+                    threads.push({ from: pos, to: pos + node.nodeSize, mark });
+                }
+            });
+            const mappedRange = range;
+            const mappedThreads = threads.filter(
+                (thread) =>
+                    mappedRange &&
+                    thread.from < mappedRange.to &&
+                    mappedRange.from < thread.to
+            );
+            const candidates = mappedThreads.length ? mappedThreads : threads;
+            // A removed or ambiguous thread must not be rewritten.
+            if (candidates.length !== 1) return;
+            const [current] = candidates;
+            range = current;
+            const live = current.mark.attrs.comments as CommentEntry[];
+            currentResolved = Boolean(current.mark.attrs.resolved);
+            // Apply local edits and deletions to the live thread, preserving incoming replies.
+            for (const entry of live) {
+                const key = commentKey(entry);
+                const before = original.get(key);
+                const after = draft.get(key);
+                if (!before) entries.push(entry);
+                else if (after)
+                    entries.push(
+                        after.comment === before.comment ? entry : after
+                    );
+            }
+        }
+
+        if (action === "remove") {
+            entries = [];
+        } else if (newComment.trim()) {
+            entries.push({
+                author: getCurrentUsername(),
+                comment: newComment.trim(),
+                timestamp: new Date().toISOString(),
+            });
+        }
+
         if (!range) return;
         const { from, to } = range;
-        const markType = editor.schema.marks["gwComment"];
-        if (!markType) return;
-        const tr = editor.state.tr;
         tr.removeMark(from, to, markType);
         if (entries.length > 0) {
             tr.addMark(
                 from,
                 to,
-                markType.create({ comments: entries, resolved: res })
+                markType.create({
+                    comments: entries,
+                    resolved: action === "toggle" ? !resolved : currentResolved,
+                })
             );
         }
         editor.view.dispatch(tr);
@@ -226,7 +305,8 @@ export default function CommentButton({ editor }: { editor: Editor }) {
             const { from, to } = editor.state.selection;
             savedRange.current = { from, to };
             const attrs = editor.getAttributes("gwComment");
-            setComments((attrs.comments as CommentEntry[]) ?? []);
+            openedComments.current = (attrs.comments as CommentEntry[]) ?? [];
+            setComments(openedComments.current);
             setResolved((attrs.resolved as boolean) ?? false);
         } else {
             const { from, to } = editor.state.selection;
@@ -238,32 +318,18 @@ export default function CommentButton({ editor }: { editor: Editor }) {
         setModalOpen(true);
     }
 
-    function buildUpdated(): CommentEntry[] {
-        const currentUser = getCurrentUsername();
-        if (!newComment.trim()) return [...comments];
-        return [
-            ...comments,
-            {
-                author: currentUser,
-                comment: newComment.trim(),
-                timestamp: new Date().toISOString(),
-            },
-        ];
-    }
-
     function handleSave() {
-        applyComment(buildUpdated(), resolved);
+        applyComment("save");
         setModalOpen(false);
     }
 
     function handleResolveToggle() {
-        const updated = buildUpdated();
-        if (updated.length > 0) applyComment(updated, !resolved);
+        applyComment("toggle");
         setModalOpen(false);
     }
 
     function handleRemoveAll() {
-        applyComment([], false);
+        applyComment("remove");
         setModalOpen(false);
     }
 
@@ -348,7 +414,7 @@ export default function CommentButton({ editor }: { editor: Editor }) {
                                 <div className="gw-comment-list mb-3">
                                     {comments.map((entry, i) => (
                                         <CommentCard
-                                            key={`${entry.author}-${entry.timestamp}`}
+                                            key={commentKey(entry)}
                                             entry={entry}
                                             currentUser={currentUser}
                                             onEdit={(text) =>
