@@ -11,9 +11,9 @@ from django.contrib.messages import constants as messages
 # 3rd Party Libraries
 import environ
 
-__version__ = "7.3.6"
+__version__ = "7.3.7"
 VERSION = __version__
-RELEASE_DATE = "25 November 2026"
+RELEASE_DATE = "4 December 2026"
 
 ROOT_DIR = Path(__file__).resolve(strict=True).parent.parent.parent
 APPS_DIR = ROOT_DIR / "ghostwriter"
