@@ -21,6 +21,22 @@ document.body.innerHTML = template;
 const buttonMarkup = document.querySelector("#columnSelectDropdown")!.outerHTML;
 const columnsMarkup = document.querySelector("#columnSelect")!.outerHTML;
 const script = readFileSync(path.join(staticRoot, "js/oplog.js"), "utf8");
+
+test("the activity log's bundled DOMPurify runs offline", async ({ page }) => {
+    const sanitizer = document.querySelector<HTMLScriptElement>("script[src*='js/purify.min.js']");
+    expect(sanitizer).not.toBeNull();
+    await page.context().setOffline(true);
+    await page.setContent("<h1>Activity log</h1>");
+    await page.addScriptTag({ path: path.join(staticRoot, "js/purify.min.js") });
+
+    const formattedEntry = "<p><strong>Activity log entry</strong></p>";
+    const sanitizedEntry = await page.evaluate((entry) => {
+        const { DOMPurify } = window as Window & { DOMPurify: typeof import("dompurify").default };
+        return DOMPurify.sanitize(entry);
+    }, formattedEntry);
+    expect(sanitizedEntry).toBe(formattedEntry);
+});
+
 // Exercise the production handler without initializing unrelated log data or sockets.
 const columnsHandler = script.match(
     /    \$\('#columnSelectDropdown'\)\.click\(function \(\) \{[\s\S]*?^    \}\);/m
