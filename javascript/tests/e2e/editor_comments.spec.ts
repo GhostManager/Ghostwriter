@@ -176,83 +176,123 @@ for (const theme of ["light", "dark"]) {
     }
 }
 
-test("two users can reply to the same open thread without losing either reply", async ({
-    browser,
-    page: first,
-}) => {
-    const collaborativeAssets = await buildEditorAssets(
-        "tests/e2e/fixtures/collaborative_editor.tsx"
-    );
-    const second = await browser.newPage();
-    try {
-        const original = encodeURIComponent(
-            JSON.stringify([
-                {
-                    author: "Reviewer",
-                    comment: "Review this",
-                    timestamp: "2026-11-06T12:00:00Z",
-                },
-            ])
+for (const syncBetweenSaves of [true, false]) {
+    test(`two users keep both replies when saves are ${syncBetweenSaves ? "synced in sequence" : "made before either syncs"}`, async ({
+        browser,
+        page: first,
+    }) => {
+        const collaborativeAssets = await buildEditorAssets(
+            "tests/e2e/fixtures/collaborative_editor.tsx"
         );
-        await renderEditor(
-            first,
-            collaborativeAssets,
-            "light",
-            `<p><span data-gw-comments="${original}">Commented text</span></p>`
-        );
-        await renderEditor(second, collaborativeAssets, "light", "");
-        const firstEditor = first.locator(".tiptap .gw-comment");
-        const secondEditor = second.locator(".tiptap .gw-comment");
-        await expect(firstEditor).toHaveText("Commented text");
-        await second.evaluate(
-            (update) => window.commentTestSync.applyUpdate(update),
-            await first.evaluate(() => window.commentTestSync.readUpdate())
-        );
+        const second = await browser.newPage();
+        try {
+            const original = encodeURIComponent(
+                JSON.stringify([
+                    {
+                        author: "Reviewer",
+                        comment: "Review this",
+                        timestamp: "2026-11-06T12:00:00Z",
+                    },
+                ])
+            );
+            await renderEditor(
+                first,
+                collaborativeAssets,
+                "light",
+                `<p><span data-gw-comments="${original}">Commented text</span></p>`
+            );
+            await renderEditor(second, collaborativeAssets, "light", "");
+            const firstEditor = first.locator(".tiptap .gw-comment");
+            const secondEditor = second.locator(".tiptap .gw-comment");
+            await expect(firstEditor).toHaveText("Commented text");
+            await second.evaluate(
+                (update) => window.commentTestSync.applyUpdate(update),
+                await first.evaluate(() => window.commentTestSync.readUpdate())
+            );
 
-        for (const [userPage, username] of [
-            [first, "Alice"],
-            [second, "Bob"],
-        ] as const) {
-            await userPage.evaluate((name) => {
-                const user = document.createElement("span");
-                user.id = "yjs-username";
-                user.hidden = true;
-                user.textContent = name;
-                document.body.append(user);
-            }, username);
-            await userPage.locator(".tiptap .gw-comment").click();
+            for (const [userPage, username] of [
+                [first, "Alice"],
+                [second, "Bob"],
+            ] as const) {
+                await userPage.evaluate((name) => {
+                    const user = document.createElement("span");
+                    user.id = "yjs-username";
+                    user.hidden = true;
+                    user.textContent = name;
+                    document.body.append(user);
+                }, username);
+                await userPage.locator(".tiptap .gw-comment").click();
+            }
+            const alice = first.getByRole("dialog", {
+                name: "Comments",
+                exact: true,
+            });
+            const bob = second.getByRole("dialog", {
+                name: "Comments",
+                exact: true,
+            });
+            await alice.getByLabel("Add a reply").fill("Alice's reply");
+            await bob.getByLabel("Add a reply").fill("Bob's reply");
+            await alice
+                .getByRole("button", { name: "Save", exact: true })
+                .click();
+
+            const aliceUpdate = await first.evaluate(() =>
+                window.commentTestSync.readUpdate()
+            );
+            if (syncBetweenSaves) {
+                await second.evaluate(
+                    (update) => window.commentTestSync.applyUpdate(update),
+                    aliceUpdate
+                );
+                await expect(secondEditor).toHaveAttribute(
+                    "data-gw-comments",
+                    /Alice/
+                );
+            }
+
+            await bob
+                .getByRole("button", { name: "Save", exact: true })
+                .click();
+            await expect(secondEditor).toHaveAttribute(
+                "data-gw-comments",
+                /Bob/
+            );
+            const bobUpdate = await second.evaluate(() =>
+                window.commentTestSync.readUpdate()
+            );
+            if (!syncBetweenSaves) {
+                await expect(firstEditor).not.toHaveAttribute(
+                    "data-gw-comments",
+                    /Bob/
+                );
+                await expect(secondEditor).not.toHaveAttribute(
+                    "data-gw-comments",
+                    /Alice/
+                );
+                await second.evaluate(
+                    (update) => window.commentTestSync.applyUpdate(update),
+                    aliceUpdate
+                );
+            }
+            await first.evaluate(
+                (update) => window.commentTestSync.applyUpdate(update),
+                bobUpdate
+            );
+
+            for (const [userPage, dialog] of [
+                [first, alice],
+                [second, bob],
+            ] as const) {
+                await userPage.locator(".tiptap .gw-comment").first().click();
+                await expect(dialog.locator(".gw-comment-text")).toHaveText([
+                    "Review this",
+                    "Alice's reply",
+                    "Bob's reply",
+                ]);
+            }
+        } finally {
+            await second.close();
         }
-        const alice = first.getByRole("dialog", {
-            name: "Comments",
-            exact: true,
-        });
-        const bob = second.getByRole("dialog", {
-            name: "Comments",
-            exact: true,
-        });
-        await alice.getByLabel("Add a reply").fill("Alice's reply");
-        await bob.getByLabel("Add a reply").fill("Bob's reply");
-        await alice.getByRole("button", { name: "Save", exact: true }).click();
-
-        await second.evaluate(
-            (update) => window.commentTestSync.applyUpdate(update),
-            await first.evaluate(() => window.commentTestSync.readUpdate())
-        );
-        await expect(secondEditor).toHaveAttribute("data-gw-comments", /Alice/);
-        await bob.getByRole("button", { name: "Save", exact: true }).click();
-        await expect(secondEditor).toHaveAttribute("data-gw-comments", /Bob/);
-
-        await first.evaluate(
-            (update) => window.commentTestSync.applyUpdate(update),
-            await second.evaluate(() => window.commentTestSync.readUpdate())
-        );
-        await firstEditor.click();
-        await expect(alice.locator(".gw-comment-text")).toHaveText([
-            "Review this",
-            "Alice's reply",
-            "Bob's reply",
-        ]);
-    } finally {
-        await second.close();
-    }
-});
+    });
+}

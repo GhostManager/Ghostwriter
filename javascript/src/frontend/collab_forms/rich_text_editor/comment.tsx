@@ -2,7 +2,7 @@ import { faXmark } from "@fortawesome/free-solid-svg-icons/faXmark";
 import { faComment } from "@fortawesome/free-solid-svg-icons/faComment";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { Editor } from "@tiptap/core";
-import type { Mark } from "@tiptap/pm/model";
+import type { Mark, MarkType } from "@tiptap/pm/model";
 import { useEditorState } from "@tiptap/react";
 import { useEffect, useId, useRef, useState } from "react";
 import ReactModal from "react-modal";
@@ -18,6 +18,53 @@ function getCurrentUsername(): string {
 
 function commentKey(entry: CommentEntry): string {
     return JSON.stringify([entry.author, entry.timestamp]);
+}
+
+function matchingCommentMarks(
+    marks: readonly Mark[],
+    markType: MarkType,
+    entryKeys: ReadonlySet<string>
+): Mark[] {
+    return marks.filter(
+        (mark) =>
+            mark.type === markType &&
+            (mark.attrs.comments as CommentEntry[]).some((entry) =>
+                entryKeys.has(commentKey(entry))
+            )
+    );
+}
+
+function readThread(marks: Mark[]) {
+    // Yjs retains overlapping versions of the mark when both users save
+    // before syncing. They describe one thread and can share many entries.
+    const entries = new Map<string, CommentEntry>();
+    for (const mark of marks) {
+        for (const entry of mark.attrs.comments as CommentEntry[]) {
+            entries.set(commentKey(entry), entry);
+        }
+    }
+    return {
+        comments: [...entries.values()].sort(
+            (first, second) =>
+                first.timestamp.localeCompare(second.timestamp) ||
+                commentKey(first).localeCompare(commentKey(second))
+        ),
+        resolved:
+            marks.length > 0 && marks.every((mark) => mark.attrs.resolved),
+    };
+}
+
+function readSelectedThread(editor: Editor) {
+    const { doc, schema, selection } = editor.state;
+    const attrs = editor.getAttributes("gwComment");
+    const entries = (attrs.comments as CommentEntry[] | undefined) ?? [];
+    return readThread(
+        matchingCommentMarks(
+            doc.nodeAt(selection.from)?.marks ?? [],
+            schema.marks.gwComment,
+            new Set(entries.map(commentKey))
+        )
+    );
 }
 
 function formatTimestamp(iso: string): string {
@@ -184,11 +231,10 @@ export default function CommentButton({ editor }: { editor: Editor }) {
                 editor.chain().extendMarkRange("gwComment").run();
                 const { from, to } = editor.state.selection;
                 savedRange.current = { from, to };
-                const attrs = editor.getAttributes("gwComment");
-                openedComments.current =
-                    (attrs.comments as CommentEntry[]) ?? [];
-                setComments(openedComments.current);
-                setResolved((attrs.resolved as boolean) ?? false);
+                const thread = readSelectedThread(editor);
+                openedComments.current = thread.comments;
+                setComments(thread.comments);
+                setResolved(thread.resolved);
                 setNewComment("");
                 setExistingThread(true);
                 setModalOpen(true);
@@ -214,6 +260,7 @@ export default function CommentButton({ editor }: { editor: Editor }) {
         const markType = schema.marks.gwComment;
         let entries: CommentEntry[] = [];
         let currentResolved = false;
+        let liveMarks: Mark[] = [];
 
         if (existingThread) {
             const original = new Map(
@@ -225,24 +272,27 @@ export default function CommentButton({ editor }: { editor: Editor }) {
             const draft = new Map(
                 comments.map((entry) => [commentKey(entry), entry])
             );
-            const threads: { from: number; to: number; mark: Mark }[] = [];
+            const entryKeys = new Set(original.keys());
+            const threads: { from: number; to: number; marks: Mark[] }[] = [];
             // Yjs can replace the entire editor document in a single transaction.
             // Find the same thread by its entries when position mapping loses the range.
             doc.descendants((node, pos) => {
                 if (!node.isInline) return;
-                const mark = node.marks.find(
-                    (candidate) =>
-                        candidate.type === markType &&
-                        (candidate.attrs.comments as CommentEntry[]).some(
-                            (entry) => original.has(commentKey(entry))
-                        )
+                const marks = matchingCommentMarks(
+                    node.marks,
+                    markType,
+                    entryKeys
                 );
-                if (!mark) return;
+                if (!marks.length) return;
                 const previous = threads[threads.length - 1];
-                if (previous?.to === pos && previous.mark.eq(mark)) {
+                if (
+                    previous?.to === pos &&
+                    previous.marks.length === marks.length &&
+                    previous.marks.every((mark) => mark.isInSet(marks))
+                ) {
                     previous.to += node.nodeSize;
                 } else {
-                    threads.push({ from: pos, to: pos + node.nodeSize, mark });
+                    threads.push({ from: pos, to: pos + node.nodeSize, marks });
                 }
             });
             const mappedRange = range;
@@ -257,10 +307,11 @@ export default function CommentButton({ editor }: { editor: Editor }) {
             if (candidates.length !== 1) return;
             const [current] = candidates;
             range = current;
-            const live = current.mark.attrs.comments as CommentEntry[];
-            currentResolved = Boolean(current.mark.attrs.resolved);
+            liveMarks = current.marks;
+            const live = readThread(liveMarks);
+            currentResolved = live.resolved;
             // Apply local edits and deletions to the live thread, preserving incoming replies.
-            for (const entry of live) {
+            for (const entry of live.comments) {
                 const key = commentKey(entry);
                 const before = original.get(key);
                 const after = draft.get(key);
@@ -284,7 +335,9 @@ export default function CommentButton({ editor }: { editor: Editor }) {
 
         if (!range) return;
         const { from, to } = range;
-        tr.removeMark(from, to, markType);
+        for (const mark of liveMarks) {
+            tr.removeMark(from, to, mark);
+        }
         if (entries.length > 0) {
             tr.addMark(
                 from,
@@ -304,10 +357,10 @@ export default function CommentButton({ editor }: { editor: Editor }) {
             editor.chain().focus().extendMarkRange("gwComment").run();
             const { from, to } = editor.state.selection;
             savedRange.current = { from, to };
-            const attrs = editor.getAttributes("gwComment");
-            openedComments.current = (attrs.comments as CommentEntry[]) ?? [];
-            setComments(openedComments.current);
-            setResolved((attrs.resolved as boolean) ?? false);
+            const thread = readSelectedThread(editor);
+            openedComments.current = thread.comments;
+            setComments(thread.comments);
+            setResolved(thread.resolved);
         } else {
             const { from, to } = editor.state.selection;
             savedRange.current = { from, to };

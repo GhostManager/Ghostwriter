@@ -4,6 +4,8 @@ import { mapCommentRange } from "./comment_range";
 
 import type { JSONContent } from "@tiptap/core";
 import { generateHTML, generateJSON } from "@tiptap/html/server";
+import { Doc } from "yjs";
+import { htmlToYjs, yjsToHtml } from "../collab_server/yjs_converters";
 
 import { createGhostwriterExtensions } from ".";
 
@@ -188,6 +190,40 @@ for (const resolved of [false, true]) {
         { comments: commentEntries, resolved }
     );
 }
+
+// Both comment marks must survive the collaboration server's HTML storage.
+const concurrentReplies = ["Alice", "Bob"].map((author) => [
+    ...commentEntries,
+    { author, comment: `${author}'s reply`, timestamp: "2026-11-06T12:01:00Z" },
+]);
+const [aliceMark, bobMark] = concurrentReplies.map((entries) =>
+    encodeURIComponent(JSON.stringify(entries))
+);
+const sharedDoc = new Doc();
+const sharedFragment = sharedDoc.getXmlFragment("comments");
+htmlToYjs(
+    `<p><span data-gw-comments="${aliceMark}"><span data-gw-comments="${bobMark}">Concurrent replies</span></span></p>`,
+    sharedFragment
+);
+const reloadedDoc = new Doc();
+const reloadedFragment = reloadedDoc.getXmlFragment("comments");
+htmlToYjs(yjsToHtml(sharedFragment), reloadedFragment);
+const storedText = walk(
+    generateJSON(yjsToHtml(reloadedFragment), extensions)
+).find((node) => node.text === "Concurrent replies");
+assert.deepEqual(
+    storedText?.marks
+        ?.filter((mark) => mark.type === "gwComment")
+        .map((mark) => mark.attrs?.comments)
+        .sort((first, second) =>
+            first[first.length - 1].author.localeCompare(
+                second[second.length - 1].author
+            )
+        ),
+    concurrentReplies
+);
+sharedDoc.destroy();
+reloadedDoc.destroy();
 
 // These mappings also occur when a collaborator edits while the dialog is open.
 const target = { from: 5, to: 10 };
