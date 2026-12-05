@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import DOMPurify from "dompurify";
 import { Window } from "happy-dom";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -22,19 +23,66 @@ const buttonMarkup = document.querySelector("#columnSelectDropdown")!.outerHTML;
 const columnsMarkup = document.querySelector("#columnSelect")!.outerHTML;
 const script = readFileSync(path.join(staticRoot, "js/oplog.js"), "utf8");
 
-test("the activity log's bundled DOMPurify runs offline", async ({ page }) => {
-    const sanitizer = document.querySelector<HTMLScriptElement>("script[src*='js/purify.min.js']");
-    expect(sanitizer).not.toBeNull();
-    await page.context().setOffline(true);
-    await page.setContent("<h1>Activity log</h1>");
-    await page.addScriptTag({ path: path.join(staticRoot, "js/purify.min.js") });
+test.describe("Activity log without external network access", () => {
+    test.use({ serviceWorkers: "block" });
 
-    const formattedEntry = "<p><strong>Activity log entry</strong></p>";
-    const sanitizedEntry = await page.evaluate((entry) => {
-        const { DOMPurify } = window as Window & { DOMPurify: typeof import("dompurify").default };
-        return DOMPurify.sanitize(entry);
-    }, formattedEntry);
-    expect(sanitizedEntry).toBe(formattedEntry);
+    test("loads the bundled DOMPurify and displays entry details", async ({
+        baseURL,
+        context,
+        page,
+    }) => {
+        const username = process.env.GW_E2E_USERNAME ?? "";
+        const password = process.env.GW_E2E_PASSWORD ?? "";
+        test.skip(
+            !username || !password,
+            "Set GW_E2E_USERNAME and GW_E2E_PASSWORD for a seeded activity log."
+        );
+        if (!baseURL) throw new Error("Set GW_BASE_URL to a running Ghostwriter instance.");
+
+        const origin = new URL(baseURL).origin;
+        const websocketOrigin = origin.replace(/^http/, "ws");
+        const blockedOrigins = new Set<string>();
+        await context.route("**/*", (route) => {
+            const requestOrigin = new URL(route.request().url()).origin;
+            if (requestOrigin === origin) return route.continue();
+            blockedOrigins.add(requestOrigin);
+            return route.abort();
+        });
+        await context.routeWebSocket((url) => url.origin !== websocketOrigin, (socket) => {
+            blockedOrigins.add(new URL(socket.url()).origin);
+            return socket.close();
+        });
+
+        await page.goto("/oplog/");
+        const login = page.locator(".auth-login-form");
+        await login.locator('[name="login"]').fill(username);
+        await login.locator('[name="password"]').fill(password);
+        await login.getByRole("button", { name: "Sign in" }).click();
+        await expect(page).toHaveURL(/\/oplog\/$/);
+
+        const log = page.locator('a[href^="/oplog/"][href$="/entries"]').first();
+        await expect(log, "The account needs access to a seeded activity log").toBeVisible();
+        await log.click();
+        await expect(page).toHaveURL(/\/oplog\/\d+\/entries$/);
+
+        const bundledURL = new URL("/static/js/purify.min.js", origin).href;
+        await expect(page.locator('script[src$="/js/purify.min.js"]')).toHaveJSProperty(
+            "src",
+            bundledURL
+        );
+        const formattedEntry = "<p><strong>Activity log entry</strong></p>";
+        const loaded = await page.evaluate((entry) => {
+            const sanitizer = (window as typeof window & { DOMPurify?: typeof DOMPurify }).DOMPurify;
+            return { version: sanitizer?.version, sanitizedEntry: sanitizer?.sanitize(entry) };
+        }, formattedEntry);
+        expect(loaded).toEqual({ version: DOMPurify.version, sanitizedEntry: formattedEntry });
+
+        const row = page.locator("#oplogTableBody tr").first();
+        await expect(row, "The first activity log needs an entry").toBeVisible();
+        await row.click();
+        await expect(page.locator("#oplogDetailContent")).toBeVisible();
+        expect([...blockedOrigins]).toEqual([]);
+    });
 });
 
 // Exercise the production handler without initializing unrelated log data or sockets.
