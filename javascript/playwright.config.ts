@@ -1,6 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 
 const baseURL = process.env.GW_BASE_URL ?? "http://localhost:8000";
+const firefoxReportFinding = "**/report_finding_firefox.spec.ts";
 
 export default defineConfig({
     testDir: "./tests/e2e",
@@ -17,7 +18,18 @@ export default defineConfig({
     projects: [
         {
             name: "chromium",
+            testIgnore: firefoxReportFinding,
             use: { ...devices["Desktop Chrome"] },
+        },
+        {
+            name: "firefox",
+            testMatch: firefoxReportFinding,
+            use: {
+                ...devices["Desktop Firefox"],
+                trace: "off",
+                screenshot: "off",
+                video: "off",
+            },
         },
     ],
 });
