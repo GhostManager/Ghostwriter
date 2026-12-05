@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [7.3.8] - 5 December 2026
+
+### Changed
+
+* Tuned the shared page layout for 1920x1080px displays
+  * Pages will work as they always have on these screens
+  * On ultra wide monitors, contents are now constrained so they do not stretch too widely
+  * Dashboards, libraries, and editors fill the space beside the sidebar up to 1920px in width
+
+### Fixed
+
+* Fixed a collaborative rich-text editor startup crash observed in Firefox by waiting for the editor view before attaching inline comment and evidence listeners
+
 ## [7.3.7] - 4 December 2026
 
 ### Added

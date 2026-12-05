@@ -981,10 +981,6 @@ textarea.form-control {
   border-top: 1px solid var(--gw-border);
 }
 
-.report-finding-guidance-body .detail-prose {
-  max-width: 72ch;
-}
-
 .report-finding-guidance-empty {
   margin: 0;
   color: color-mix(in srgb, var(--main-txt-color) 67%, transparent);
@@ -9107,13 +9103,8 @@ a.report-item-title {
   }
 }
 
-/* Bound the detail workspace so full-width cards can use their whole interior. */
-.finding-detail-page {
-  max-width: 72rem;
-  margin-inline: auto;
-}
-
-.finding-detail-page .detail-prose {
+.finding-detail-page .detail-prose,
+.report-finding-guidance-body .detail-prose {
   max-width: none;
   overflow-wrap: anywhere;
 }
@@ -12468,7 +12459,11 @@ a.report-item-title {
   display: grid;
   grid-template-columns: minmax(0, 7fr) minmax(20rem, 5fr);
   gap: 1rem;
-  align-items: start;
+}
+
+.operator-dashboard-panel {
+  display: flex;
+  flex-direction: column;
 }
 
 .operator-dashboard-panel,
@@ -12705,6 +12700,7 @@ a.report-item-title {
 
 .operator-empty-state {
   display: flex;
+  flex: 1 0 auto;
   gap: 0.75rem;
   align-items: center;
   margin: 1rem;

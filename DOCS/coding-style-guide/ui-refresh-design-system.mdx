@@ -267,6 +267,12 @@ summary—not instructions, form fields, finding titles, or operational data.
 
 ## Application Shell and Navigation
 
+The working-context bar, global banner, and page content share a centered `112rem`
+maximum width (1,792px at the default text size). At a 1,920px viewport and in
+narrower split windows, they fill the space available beside the sidebar and gutters.
+Use this shared boundary for dashboards, libraries, detail views, and editors.
+Keep narrower measures local to content such as prose, dialogs, and compact forms.
+
 ### Sidebar
 
 The sidebar follows an operator-tool rail model:
@@ -701,7 +707,7 @@ Use the installed Playwright MCP browser for UI review. Do not attempt to connec
 separate browser. Local administrator credentials are available in the workspace
 `.env`; do not print them in logs or documentation.
 
-Review at representative widths such as 1440, 1024, 768, and 390 pixels.
+Review at representative widths such as 3440, 1920, 1440, 1024, 768, and 390 pixels.
 
 ### Identity and hierarchy
 
