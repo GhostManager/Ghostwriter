@@ -8,6 +8,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import ReactModal from "react-modal";
 import { type CommentEntry } from "../../../tiptap_gw/comment";
 import { mapCommentRange } from "../../../tiptap_gw/comment_range";
+import { bindEditorView } from "./editor_view";
 
 function getCurrentUsername(): string {
     return (
@@ -213,35 +214,41 @@ export default function CommentButton({ editor }: { editor: Editor }) {
 
     // Open the modal when the user clicks directly on commented text
     useEffect(() => {
-        const dom = editor.view.dom;
-        function handleClick(e: MouseEvent) {
-            const target = e.target;
-            if (!(target instanceof Element)) return;
-            if (!target.closest(".gw-comment")) return;
-            const position = editor.view.posAtCoords({
-                left: e.clientX,
-                top: e.clientY,
-            });
-            if (!position) return;
-            // Explicitly preserve the clicked position when focusing an unfocused editor.
-            requestAnimationFrame(() => {
-                if (editor.isDestroyed) return;
-                editor.chain().focus().setTextSelection(position.pos).run();
-                if (!editor.isActive("gwComment")) return;
-                editor.chain().extendMarkRange("gwComment").run();
-                const { from, to } = editor.state.selection;
-                savedRange.current = { from, to };
-                const thread = readSelectedThread(editor);
-                openedComments.current = thread.comments;
-                setComments(thread.comments);
-                setResolved(thread.resolved);
-                setNewComment("");
-                setExistingThread(true);
-                setModalOpen(true);
-            });
-        }
-        dom.addEventListener("click", handleClick);
-        return () => dom.removeEventListener("click", handleClick);
+        return bindEditorView(editor, (view) => {
+            function handleClick(e: MouseEvent) {
+                const target = e.target;
+                if (!(target instanceof Element)) return;
+                if (!target.closest(".gw-comment")) return;
+                const position = view.posAtCoords({
+                    left: e.clientX,
+                    top: e.clientY,
+                });
+                if (!position) return;
+                // Explicitly preserve the clicked position when focusing an unfocused editor.
+                requestAnimationFrame(() => {
+                    if (view.isDestroyed) return;
+                    editor
+                        .chain()
+                        .focus()
+                        .setTextSelection(position.pos)
+                        .run();
+                    if (!editor.isActive("gwComment")) return;
+                    editor.chain().extendMarkRange("gwComment").run();
+                    const { from, to } = editor.state.selection;
+                    savedRange.current = { from, to };
+                    const thread = readSelectedThread(editor);
+                    openedComments.current = thread.comments;
+                    setComments(thread.comments);
+                    setResolved(thread.resolved);
+                    setNewComment("");
+                    setExistingThread(true);
+                    setModalOpen(true);
+                });
+            }
+            const { dom } = view;
+            dom.addEventListener("click", handleClick);
+            return () => dom.removeEventListener("click", handleClick);
+        });
     }, [editor]);
 
     const { enabled, active } = useEditorState({

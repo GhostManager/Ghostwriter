@@ -981,10 +981,6 @@ textarea.form-control {
   border-top: 1px solid var(--gw-border);
 }
 
-.report-finding-guidance-body .detail-prose {
-  max-width: 72ch;
-}
-
 .report-finding-guidance-empty {
   margin: 0;
   color: color-mix(in srgb, var(--main-txt-color) 67%, transparent);
@@ -9107,6 +9103,12 @@ a.report-item-title {
   }
 }
 
+.finding-detail-page .detail-prose,
+.report-finding-guidance-body .detail-prose {
+  max-width: none;
+  overflow-wrap: anywhere;
+}
+
 .finding-detail-workspace {
   margin-top: 1.25rem;
 }
@@ -12457,7 +12459,6 @@ a.report-item-title {
   display: grid;
   grid-template-columns: minmax(0, 7fr) minmax(20rem, 5fr);
   gap: 1rem;
-  align-items: start;
 }
 
 .operator-dashboard-panel,

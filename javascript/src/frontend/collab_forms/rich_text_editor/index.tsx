@@ -606,6 +606,8 @@ export default function RichTextEditor(props: {
     );
     const editor = useEditor({
         extensions,
+        // Create the editor after React commits the form.
+        immediatelyRender: false,
     });
 
     useEffect(() => {

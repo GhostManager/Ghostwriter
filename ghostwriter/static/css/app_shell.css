@@ -1133,11 +1133,13 @@
   container-type: inline-size;
 }
 
-/* The engagement context and every page share one shell-wide alignment boundary. */
+/* Leave room for the sidebar and gutters at 1920px before capping the workspace. */
 #content > .engagement-context,
+#content > #globalBanner,
 #content > .page-content {
   width: 100%;
-  max-width: 100%;
+  max-width: 112rem;
+  margin-inline: auto;
 }
 
 #content > .page-content {

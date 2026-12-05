@@ -12,6 +12,56 @@ test.beforeAll(async () => {
     );
 });
 
+test("the inline comment listener waits for the editor view", async ({
+    page,
+}) => {
+    const pageErrors: string[] = [];
+    page.on("pageerror", (error) => pageErrors.push(error.message));
+    const deferredAssets = await buildEditorAssets(
+        "tests/e2e/fixtures/deferred_editor_view.tsx"
+    );
+    const comments = encodeURIComponent(
+        JSON.stringify([
+            {
+                author: "Reviewer",
+                comment: "Review this",
+                timestamp: "2026-11-06T12:00:00Z",
+            },
+        ])
+    );
+    await renderEditor(
+        page,
+        deferredAssets,
+        "light",
+        `<p><span data-gw-comments="${comments}">Commented text</span></p>`
+    );
+
+    const editor = page.locator(".tiptap");
+    await editor.locator(".gw-comment").click();
+    const thread = page.getByRole("dialog", { name: "Comments", exact: true });
+    await expect(thread.locator(".gw-comment-text")).toHaveText("Review this");
+    expect(pageErrors).toEqual([]);
+});
+
+test("evidence controls wait for the editor view", async ({ page }) => {
+    const pageErrors: string[] = [];
+    page.on("pageerror", (error) => pageErrors.push(error.message));
+    await page.addInitScript(() => {
+        window.deferredEditorControl = "evidence";
+    });
+    const deferredAssets = await buildEditorAssets(
+        "tests/e2e/fixtures/deferred_editor_view.tsx"
+    );
+    await renderEditor(page, deferredAssets);
+
+    const editor = page.locator(".tiptap");
+    await editor.dispatchEvent("openevidencemodal");
+    await expect(
+        page.getByRole("dialog", { name: "Insert evidence", exact: true })
+    ).toBeVisible();
+    expect(pageErrors).toEqual([]);
+});
+
 test("standalone editors do not offer comments", async ({ page }) => {
     const standaloneAssets = await buildEditorAssets();
     await renderEditor(

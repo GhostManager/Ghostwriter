@@ -5,6 +5,7 @@ import { useCallback, useContext, useEffect, useState } from "react";
 import EvidenceModal from "./modal";
 import { useEditorState } from "@tiptap/react";
 import { EvidencesContext } from "../../../../tiptap_gw/evidence";
+import { bindEditorView } from "../editor_view";
 
 // null = closed, "new" = inserting, number = editing existing, { file } = paste-triggered upload
 type ModalState = null | "new" | number | { file: File };
@@ -54,25 +55,28 @@ export default function EvidenceButton({ editor }: { editor: Editor }) {
         );
     }
 
-    const editorEl = editor.view.dom;
     useEffect(() => {
-        const handleOpenModal = () => setModalState("new");
-        const handlePaste = (ev: ClipboardEvent) => {
-            const files = ev.clipboardData?.files;
-            if (!files || files.length !== 1) return;
-            const file = files[0];
-            if (!file.type.match(/^image\/(png|jpeg)$/)) return;
-            ev.preventDefault();
-            setModalState({ file });
-        };
-        editorEl.addEventListener("openevidencemodal", handleOpenModal);
-        // Capture phase so we intercept before ProseMirror's paste handler
-        editorEl.addEventListener("paste", handlePaste, { capture: true });
-        return () => {
-            editorEl.removeEventListener("openevidencemodal", handleOpenModal);
-            editorEl.removeEventListener("paste", handlePaste, { capture: true });
-        };
-    }, [editorEl]);
+        return bindEditorView(editor, ({ dom }) => {
+            const handleOpenModal = () => setModalState("new");
+            const handlePaste = (ev: ClipboardEvent) => {
+                const files = ev.clipboardData?.files;
+                if (!files || files.length !== 1) return;
+                const file = files[0];
+                if (!file.type.match(/^image\/(png|jpeg)$/)) return;
+                ev.preventDefault();
+                setModalState({ file });
+            };
+            dom.addEventListener("openevidencemodal", handleOpenModal);
+            // Capture phase so we intercept before ProseMirror's paste handler
+            dom.addEventListener("paste", handlePaste, { capture: true });
+            return () => {
+                dom.removeEventListener("openevidencemodal", handleOpenModal);
+                dom.removeEventListener("paste", handlePaste, {
+                    capture: true,
+                });
+            };
+        });
+    }, [editor]);
 
     return (
         <>
