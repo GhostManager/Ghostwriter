@@ -12461,11 +12461,6 @@ a.report-item-title {
   gap: 1rem;
 }
 
-.operator-dashboard-panel {
-  display: flex;
-  flex-direction: column;
-}
-
 .operator-dashboard-panel,
 .operator-schedule-panel,
 .operator-exceptions-panel {
@@ -12700,7 +12695,6 @@ a.report-item-title {
 
 .operator-empty-state {
   display: flex;
-  flex: 1 0 auto;
   gap: 0.75rem;
   align-items: center;
   margin: 1rem;

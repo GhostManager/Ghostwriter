@@ -4,8 +4,8 @@ import { fileURLToPath } from "node:url";
 const staticRoot = new URL("../../../ghostwriter/static/", import.meta.url);
 
 for (const [workCount, engagementCount] of [
-    [0, 4],
-    [5, 0],
+    [0, 24],
+    [12, 0],
     [1, 4],
     [5, 1],
 ]) {
@@ -49,6 +49,15 @@ for (const [workCount, engagementCount] of [
         expect(calendarDesktop.y - (workDesktop.y + workDesktop.height)).toBe(
             16
         );
+        for (const card of [work, runway]) {
+            const emptyState = card.locator(".operator-empty-state");
+            if (await emptyState.count()) {
+                const header = (await card.locator("header").boundingBox())!;
+                const message = (await emptyState.boundingBox())!;
+                expect(message.y).toBe(header.y + header.height + 16);
+                expect(message.height).toBeLessThan(120);
+            }
+        }
 
         await page.setViewportSize({ width: 390, height: 844 });
         const workMobile = (await work.boundingBox())!;
