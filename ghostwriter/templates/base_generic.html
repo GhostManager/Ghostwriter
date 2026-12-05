@@ -48,12 +48,12 @@
   {% include "snippets/editor_shortcuts_config.html" %}
 
   <!-- Ghostwriter JS & CSS -->
-  <script src="{% static 'js/project.js' %}"></script>
+  <script src="{% static 'js/project.js' %}?v={{ VERSION }}-rich-text-tables"></script>
   <script src="{% static 'js/active-report.js' %}?v={{ VERSION }}"></script>
   <script src="{% static 'js/working-context.js' %}?v={{ VERSION }}"></script>
   <link rel="stylesheet" href="{% static 'css/styles.css' %}?v={{ VERSION }}-scroll1"/>
   <link rel="stylesheet" href="{% static 'css/app_shell.css' %}?v={{ VERSION }}"/>
-  <link rel="stylesheet" href="{% static 'css/design_system.css' %}?v={{ VERSION }}-ui40"/>
+  <link rel="stylesheet" href="{% static 'css/design_system.css' %}?v={{ VERSION }}-ui43"/>
 
   <!-- Standalone Tiptap editor (packaged for offline deployments) -->
   <script type="module" src="{% static 'assets/standalone_tiptap_loader.js' %}?v={{ VERSION }}"></script>
@@ -970,52 +970,7 @@
 
 {% comment %} Blocks used by forms that use Bootstrap tabs {% endcomment %}
 {% block tabs %}
-  <script>
-    $(function () {
-      function getTabLink(hash) {
-        return $('ul.nav a[data-tab-hash="' + hash + '"], ul.nav a[href="' + hash + '"]').first();
-      }
-
-      let hash = window.location.hash.replace(/[^\w-#]/g, '');
-      let tabLink = hash ? getTabLink(hash) : $();
-      if (tabLink.length) {
-        tabLink.tab('show');
-      }
-
-      $('.nav-tabs a').click(function (e) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        $(this).tab('show');
-
-        const tabHash = $(this).data('tab-hash') || $(this).attr('href');
-        if (tabHash && window.location.hash !== tabHash) {
-          window.history.pushState(null, '', tabHash);
-        }
-      });
-
-      $('#tab-bar').on('keydown', 'a[data-bs-toggle="tab"]', function (event) {
-        const tabs = Array.from(this.closest('#tab-bar').querySelectorAll('a[data-bs-toggle="tab"]'));
-        const currentIndex = tabs.indexOf(this);
-        let nextIndex;
-
-        if (event.key === 'ArrowRight') {
-          nextIndex = (currentIndex + 1) % tabs.length;
-        } else if (event.key === 'ArrowLeft') {
-          nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
-        } else if (event.key === 'Home') {
-          nextIndex = 0;
-        } else if (event.key === 'End') {
-          nextIndex = tabs.length - 1;
-        } else {
-          return;
-        }
-
-        event.preventDefault();
-        tabs[nextIndex].focus();
-        tabs[nextIndex].click();
-      });
-    });
-  </script>
+  {% include "snippets/tab_navigation.html" %}
 {% endblock %}
 
 {% block tabforms %}
@@ -1194,6 +1149,7 @@
 
 {% comment %} Block to hold additional one-off JavaScript needed by an individual template {% endcomment %}
 {% block morescripts %}{% endblock %}
+<script defer src="{% static 'js/rich-text-tables.js' %}?v={{ VERSION }}"></script>
 <script src="{% static 'js/collection-add-footer.js' %}"></script>
 </body>
 </html>

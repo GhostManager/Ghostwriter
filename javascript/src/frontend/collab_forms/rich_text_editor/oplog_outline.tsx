@@ -115,7 +115,7 @@ export default function OplogOutlineButton({ editor }: { editor: Editor }) {
             <button
                 type="button"
                 tabIndex={-1}
-                title="Append oplog outline"
+                title="Append log outline"
                 onClick={(ev) => {
                     ev.preventDefault();
                     setIsOpen(true);
@@ -148,7 +148,7 @@ function OplogOutlineModal(props: { editor: Editor; onClose: () => void }) {
         <ReactModal
             isOpen
             onRequestClose={props.onClose}
-            contentLabel="Append Oplog Outline"
+            contentLabel="Append Log Outline"
             className="modal-dialog modal-dialog-centered gw-editor-dialog gw-editor-dialog-wide"
         >
             <div className="modal-content gw-editor-dialog-content">
@@ -157,7 +157,7 @@ function OplogOutlineModal(props: { editor: Editor; onClose: () => void }) {
                         <span className="gw-editor-dialog-eyebrow">
                             Narrative builder
                         </span>
-                        <h5 className="modal-title">Append oplog outline</h5>
+                        <h5 className="modal-title">Append log outline</h5>
                         <p className="gw-editor-dialog-intro">
                             Turn reportable operation log activity into an
                             editable narrative outline.
@@ -166,7 +166,7 @@ function OplogOutlineModal(props: { editor: Editor; onClose: () => void }) {
                     <button
                         type="button"
                         className="gw-editor-dialog-close"
-                        aria-label="Close oplog outline dialog"
+                        aria-label="Close log outline dialog"
                         disabled={disabled}
                         onClick={props.onClose}
                     >
@@ -272,7 +272,7 @@ async function appendOutline(
     close: () => void
 ) {
     if (oplogId === null) {
-        showToast("warning", "Select an oplog before generating the outline.");
+        showToast("warning", "Select a log before generating the outline.");
         return;
     }
 
@@ -307,7 +307,7 @@ async function appendOutline(
         if (!response.ok) {
             showToast(
                 "error",
-                payload.message || "Could not generate the oplog outline."
+                payload.message || "Could not generate the log outline."
             );
             return;
         }
@@ -316,7 +316,7 @@ async function appendOutline(
         if (blocks.length === 0) {
             showToast(
                 "info",
-                "No reportable oplog entries were found for this log."
+                "No reportable entries were found for this log."
             );
             close();
             return;
@@ -396,7 +396,7 @@ async function appendOutline(
         close();
     } catch (error) {
         console.error(error);
-        showToast("error", "Could not generate the oplog outline.");
+        showToast("error", "Could not generate the log outline.");
     } finally {
         setState("idle");
     }

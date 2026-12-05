@@ -369,5 +369,39 @@
   },
   "thumbnails": {
     "background": "images/thumbnail.png"
-  }
+  },
+  "redirects": [
+    {
+      "source": "/configuring-global-settings/configuring-apis/configuring-bloodhound",
+      "destination": "/features/bloodhound-integration/configuring-bloodhound"
+    },
+    {
+      "source": "/features/access-authentication-and-session-controls/two-factor-authentication",
+      "destination": "/features/access-authentication-and-session-controls/multi-factor-authentication"
+    },
+    {
+      "source": "/features/access-authentication-session-controls",
+      "destination": "/features/access-authentication-and-session-controls"
+    },
+    {
+      "source": "/features/finding-library",
+      "destination": "/features/findings-library"
+    },
+    {
+      "source": "/features/role-based-access-controls",
+      "destination": "/features/access-authentication-and-session-controls/role-based-access-controls"
+    },
+    {
+      "source": "/features/operation-logs/generating-attack-path-narrative-outlines",
+      "destination": "/features/operation-logs/generating-narrative-outlines"
+    },
+    {
+      "source": "/documentation/operation-logs",
+      "destination": "/features/operation-logs"
+    },
+    {
+      "source": "/getting-started/installation",
+      "destination": "/getting-started/quickstart"
+    }
+  ]
 }

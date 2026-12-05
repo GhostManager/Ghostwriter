@@ -1,0 +1,19 @@
+<script>
+  $(function () {
+    const hash = window.location.hash.replace(/[^\w-#]/g, '');
+    if (hash) {
+      $('ul.nav a[data-tab-hash="' + hash + '"], ul.nav a[href="' + hash + '"]').first().tab('show');
+    }
+
+    // Bootstrap activates tabs for both pointer and keyboard navigation.
+    $(document).on('shown.bs.tab click', '.nav-tabs a[data-bs-toggle="tab"]', function (event) {
+      // Clicking the already active tab makes it shareable even on a page opened without a hash.
+      if (event.type === 'click' && !this.classList.contains('active')) return;
+
+      const tabHash = this.dataset.tabHash || this.getAttribute('href');
+      if (tabHash && tabHash !== window.location.hash) {
+        window.history.replaceState(window.history.state, '', tabHash);
+      }
+    });
+  });
+</script>

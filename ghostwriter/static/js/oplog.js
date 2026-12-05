@@ -733,7 +733,7 @@ $(document).ready(function () {
             }));
         } catch (error) {
             clearPendingCreate();
-            displayToastTop({ type: 'error', string: 'Could not create a log entry.', title: 'Oplog Update' });
+            displayToastTop({ type: 'error', string: 'Could not create a log entry.', title: 'Log Update' });
             console.error('[!] Failed to send create request: ', error);
         }
     };
@@ -748,7 +748,7 @@ $(document).ready(function () {
     window.copyEntry = function ($ele) {
         let id = $($ele).attr('entry-id');
         socket.send(JSON.stringify({ action: 'copy', oplogEntryId: id }));
-        displayToastTop({ type: 'success', string: 'Successfully cloned a log entry.', title: 'Oplog Update' });
+        displayToastTop({ type: 'success', string: 'Successfully cloned a log entry.', title: 'Log Update' });
     };
 
     window.editEntry = function (entryId, applyDefaults = false) {
@@ -1189,7 +1189,7 @@ $(document).ready(function () {
 
                 clearPendingCreate();
                 if (!message.entry_id) {
-                    displayToastTop({ type: 'error', string: 'Could not create a log entry.', title: 'Oplog Update' });
+                    displayToastTop({ type: 'error', string: 'Could not create a log entry.', title: 'Log Update' });
                     return;
                 }
 
@@ -1197,7 +1197,7 @@ $(document).ready(function () {
                     selectEntry(message.entry_id);
                 }
                 editEntry(message.entry_id, true);
-                displayToastTop({ type: 'success', string: 'Successfully added a log entry.', title: 'Oplog Update' });
+                displayToastTop({ type: 'success', string: 'Successfully added a log entry.', title: 'Log Update' });
             } else if (message.action === 'create') {
                 let entry = message.data;
                 let entryId = entry.id;
@@ -1583,24 +1583,32 @@ $(document).ready(function () {
     // --- Export ---
     $('#exportEntries').click(function () {
         // Open modal with a clean set of export options each time.
+        $('#export-format-csv').prop('checked', true);
         $('#export-recordings').prop('checked', false);
         $('#export-evidence').prop('checked', false);
+        $('#export-include-output').prop('checked', false);
         $('#export-modal').modal('show');
     });
 
     $('#exportModalDownload').click(function () {
+        let exportFormat = $('input[name="export-format"]:checked').val();
         let includeRecordings = $('#export-recordings').prop('checked');
         let includeEvidence = $('#export-evidence').prop('checked');
+        let includeOutput = $('#export-include-output').prop('checked');
         let includeParts = [];
         if (includeRecordings) includeParts.push('recordings');
         if (includeEvidence) includeParts.push('evidence');
         let includeParam = includeParts.join(',');
 
-        let filenameExt = includeParam ? 'zip' : 'csv';
+        let filenameExt = includeParam ? 'zip' : exportFormat;
         let filename = generateDownloadName(oplog_name + '-log-export-' + oplog_id.toString() + '.' + filenameExt);
         let export_url = $splitContainer.attr('data-oplog-export-url');
-        if (includeParam) {
-            export_url += '?include=' + encodeURIComponent(includeParam);
+        let exportParams = new URLSearchParams();
+        if (exportFormat === 'json') exportParams.set('format', 'json');
+        if (includeParam) exportParams.set('include', includeParam);
+        if (includeOutput) exportParams.set('include_output', 'true');
+        if (exportParams.size) {
+            export_url += '?' + exportParams.toString();
         }
         // Close modal then initiate download
         $('#export-modal').modal('hide');
@@ -1669,7 +1677,7 @@ $(document).ready(function () {
         socket.send(JSON.stringify({ action: 'delete', oplogEntryId: pendingDeleteEntryId }));
         pendingDeleteEntryId = null;
         $('#oplog-entry-delete-modal').modal('hide');
-        displayToastTop({ type: 'success', string: 'Successfully deleted a log entry.', title: 'Oplog Update' });
+        displayToastTop({ type: 'success', string: 'Successfully deleted a log entry.', title: 'Log Update' });
     });
 
     $('#oplog-entry-delete-modal').on('hidden.bs.modal', function () {

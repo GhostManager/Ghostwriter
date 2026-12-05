@@ -402,30 +402,7 @@
 
 {% comment %} Blocks used by forms that use Bootstrap tabs {% endcomment %}
 {% block tabs %}
-  <script>
-    $(function () {
-      function getTabLink(hash) {
-        return $('ul.nav a[data-tab-hash="' + hash + '"], ul.nav a[href="' + hash + '"]').first();
-      }
-
-      let hash = window.location.hash.replace(/[^\w-#]/g, '');
-      let tabLink = hash ? getTabLink(hash) : $();
-      if (tabLink.length) {
-        tabLink.tab('show');
-      }
-
-      $('.nav-tabs a').click(function (e) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        $(this).tab('show');
-
-        const tabHash = $(this).data('tab-hash') || $(this).attr('href');
-        if (tabHash && window.location.hash !== tabHash) {
-          window.history.pushState(null, '', tabHash);
-        }
-      });
-    });
-  </script>
+  {% include "snippets/tab_navigation.html" %}
 {% endblock %}
 
 {% block tabforms %}

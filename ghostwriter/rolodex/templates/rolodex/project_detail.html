@@ -132,7 +132,7 @@
                 <h4 id="project-description-heading">Project Description</h4>
               </div>
             </div>
-            <div id="projectDescription" class="detail-prose">
+            <div id="projectDescription" class="detail-prose project-description-content" data-rich-text-tables>
               {% if project.description %}
                 {{ project.description|bleach }}
               {% else %}
@@ -333,7 +333,7 @@
                       {% endif %}
                     </div>
                   </header>
-                  <div class="whitecard-description">
+                  <div class="whitecard-description" data-rich-text-tables>
                     {% if card.description %}
                       {{ card.description|bleach }}
                     {% else %}
@@ -816,12 +816,15 @@
           <div class="table-responsive data-table-frame">
             <table id="domainTable" class="tablesorter table">
             <thead>
-            <th class="align-middle text-start">Domain Name</th>
-            <th class="align-middle text-start">Purpose</th>
-            <th class="sorter-date-range-dMMMyyyy align-middle text-start">Date Range</th>
-            <th class="align-middle text-start">Checked Out By</th>
-            <th class="sorter-false align-middle text-end">Options</th>
+              <tr>
+                <th scope="col" class="align-middle text-start">Domain Name</th>
+                <th scope="col" class="align-middle text-start">Purpose</th>
+                <th scope="col" class="sorter-date-range-dMMMyyyy align-middle text-start">Date Range</th>
+                <th scope="col" class="align-middle text-start">Checked Out By</th>
+                <th scope="col" class="sorter-false align-middle text-end">Options</th>
+              </tr>
             </thead>
+            <tbody>
             {% for domain in project.history_set.all %}
               <tr>
                 <td nowrap class="text-start align-middle">
@@ -869,6 +872,7 @@
                 </td>
               </tr>
             {% endfor %}
+            </tbody>
             </table>
           </div>
         {% else %}
@@ -903,7 +907,7 @@
             <table id="serverTable" class="tablesorter table">
             <thead>
               <tr>
-                <th class="align-middle text-start">
+                <th scope="col" class="align-middle text-start">
                   <div class="dropdown dropleft">
                     <span id="address-info-btn" class="dropdown-info me-2" data-bs-toggle="dropdown" aria-haspopup="true"
                           aria-expanded="false">Primary IP</span>
@@ -914,15 +918,16 @@
                     </div>
                   </div>
                 </th>
-                <th class="align-middle pe-4 text-start">Other Addresses</th>
-                <th class="align-middle pe-4 text-start">Name</th>
-                <th class="align-middle pe-4 text-start">Purpose</th>
-                <th class="align-middle pe-4 text-start">Role</th>
-                <th class="align-middle pe-4 text-start">Provider</th>
-                <th class="align-middle pe-4 text-start">Checked Out By</th>
-                <th class="sorter-false align-middle text-end">Options</th>
+                <th scope="col" class="align-middle pe-4 text-start">Other Addresses</th>
+                <th scope="col" class="align-middle pe-4 text-start">Name</th>
+                <th scope="col" class="align-middle pe-4 text-start">Purpose</th>
+                <th scope="col" class="align-middle pe-4 text-start">Role</th>
+                <th scope="col" class="align-middle pe-4 text-start">Provider</th>
+                <th scope="col" class="align-middle pe-4 text-start">Checked Out By</th>
+                <th scope="col" class="sorter-false align-middle text-end">Options</th>
               </tr>
             </thead>
+            <tbody>
             {% for server in project.serverhistory_set.all %}
               {% get_primary_address server.server as primary_address %}
               <tr>
@@ -1021,6 +1026,7 @@
                 </td>
               </tr>
             {% endfor %}
+            </tbody>
             </table>
           </div>
         {% else %}
@@ -1045,14 +1051,17 @@
         {% if project.transientserver_set.all or project.serverhistory_set.all and project.history_set.all %}
           {% if project.domainserverconnection_set.all %}
             <div class="table-responsive data-table-frame">
-              <table class="table">
-              <tr>
-                <th class="align-middle pe-4 text-start">Domain</th>
-                <th class="align-middle pe-4 text-start">Server IP</th>
-                <th class="align-middle pe-4 text-start">Server name</th>
-                <th class="align-middle pe-4 text-start">CDN Endpoint</th>
-                <th class="sorter-false align-middle text-end">Options</th>
-              </tr>
+              <table id="domainServerConnectionTable" class="table">
+              <thead>
+                <tr>
+                  <th scope="col" class="align-middle pe-4 text-start">Domain</th>
+                  <th scope="col" class="align-middle pe-4 text-start">Server IP</th>
+                  <th scope="col" class="align-middle pe-4 text-start">Server Name</th>
+                  <th scope="col" class="align-middle pe-4 text-start">CDN Endpoint</th>
+                  <th scope="col" class="align-middle text-end">Options</th>
+                </tr>
+              </thead>
+              <tbody>
               {% for connection in project.domainserverconnection_set.all %}
                 <tr>
                   <td id="delete-target-content-connection-{{ connection.id }}"
@@ -1088,6 +1097,7 @@
                   </td>
                 </tr>
               {% endfor %}
+              </tbody>
               </table>
             </div>
           {% else %}
@@ -1207,7 +1217,7 @@
                     <section class="deconfliction-notes" aria-labelledby="deconfliction-notes-{{ event.id }}">
                       <span class="detail-eyebrow">Living record</span>
                       <h6 id="deconfliction-notes-{{ event.id }}">Investigation &amp; client closeout</h6>
-                      <div class="deconfliction-notes-content">
+                      <div class="deconfliction-notes-content" data-rich-text-tables>
                         {% if event.description %}
                           {{ event.description|bleach }}
                         {% else %}
@@ -1411,7 +1421,7 @@
           <div class="note-card-list">
             {% for note in project.projectnote_set.all reversed %}
               <article id="note-container-{{ note.id }}" class="note-card">
-                <div class="note-card-body">
+                <div class="note-card-body" data-rich-text-tables>
                   {{ note.note|bleach }}
                 </div>
 
@@ -2211,6 +2221,7 @@
         taskList.attr('aria-busy', 'true');
         $.get(url, function (data) {
           taskList.html(data);
+          window.gwInitRichTextTables?.(taskList[0]);
           prepareTodoList();
         }).always(function () {
           taskList.removeAttr('aria-busy');

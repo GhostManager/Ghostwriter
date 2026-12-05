@@ -7,15 +7,74 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
+## [7.3.7] - 4 December 2026
 
-* Made Hasura's event delivery HTTP pool size configurable with `HASURA_GRAPHQL_EVENTS_HTTP_POOL_SIZE`, defaulting to 10 to reduce concurrent webhook database demand
-* Upgraded development and production Python containers to 3.11.18 and `dnspython` to 2.9.0
+### Added
+
+* Added filters for choosing an activity log or selecting projects and clients when creating service tokens
+* Added project status filters to the log and project pickers when creating service tokens
 
 ### Fixed
 
-* Fixed VirusTotal domain checks aborting a batch when a report is not found; missing reports now preserve existing reputation data and report a domain-specific error
-* Fixed activity log monitoring failing on entries without a start date; reviews now use the latest dated entry and treat logs without dated entries as inactive
+* Removed duplicate project choices from the service token creation form
+* Fixed tab changes adding extra browser history entries and kept direct tab links current during keyboard navigation
+* Matched the Domain and Server Connections table headers to the other project dashboard tables
+* Improved Domain Library filtering and empty states, added category chips and checkout project end dates, and highlighted approaching and past expiration dates in the visible Expiration Date column (closes #1014)
+
+## [7.3.6] - 25 November 2026
+
+### Fixed
+
+* Fixed wide tables in read-only rich text spilling outside descriptions and previews
+  * Table headers now wrap within these containers
+  * Each wide table scrolls independently with keyboard access
+* Gave project descriptions a full-width row when they contain tables and preserved empty table cells in domain and server descriptions
+
+### Security
+
+* Updated Django to 5.2.19 to incorporate upstream security fixes ([Django release notes](https://docs.djangoproject.com/en/5.2/releases/5.2.19/))
+
+## [7.3.5] - 19 November 2026
+
+### Fixed
+
+* Fixed VirusTotal domain health checks aborting when a domain report request returned HTTP 404 without the expected error body
+  * The task records a per-domain error, preserves the domain's existing health data, and continues checking the remaining domains
+* Fixed low-contrast evidence names, captions, and blockquotes in dark-mode rich-text editors by matching the surrounding text color (Closes #1009)
+* Made DOCX lint errors for unsupported `.format()` and `.format_map()` calls name the method and suggest Jinja’s `|format` filter
+
+### Security
+
+* Updated the NGINX container base image to `nginx:1.30.7-alpine` to fix CVE-2026-123007 (NGINX2Root; [NGINX security advisory](https://nginx.org/en/security_advisories.html))
+
+## [7.3.4] - 18 November 2026
+
+### Fixed
+
+* Reduced Word report generation time for projects with large activity logs
+  * Exports skip activity entries when templates do not need them, fetch just the tool names for templates that only use the tool list, and preload tags and terminal recording metadata when loading full entries
+* Sped up blank and formatted prose extra-field previews by skipping report serialization
+  * Previews that render Jinja, including full finding and observation previews, load activity log data only when the rendered content requires it.
+
+## [7.3.3] - 13 November 2026
+
+### Added
+
+* Added JSON activity log exports, including a quick download action and optional evidence and recording attachments in a ZIP archive (PR #1004)
+* Added an opt-in command output option for CSV and JSON activity log exports; output is omitted by default (PR #1004)
+
+### Changed
+
+* Made Hasura's event delivery HTTP pool size configurable with `HASURA_GRAPHQL_EVENTS_HTTP_POOL_SIZE`, defaulting to 10 to reduce concurrent webhook database demand (PR #1003)
+* Upgraded development and production Python containers to 3.11.18 and `dnspython` to 2.9.0 (PR #1003)
+* Escaped newlines and terminal control characters in exported CSV command output to keep output on one physical line (PR #1004)
+
+### Fixed
+
+* Fixed VirusTotal domain checks aborting a batch when a report is not found; missing reports now preserve existing reputation data and report a domain-specific error (PR #1003)
+* Fixed activity log monitoring failing on entries without a start date; reviews now use the latest dated entry and treat logs without dated entries as inactive (PR #1003)
+* Allowed activity log CSV imports without an `output` column, preserving existing command output when updating matching entries (PR #1004)
+* Prevented JSON activity log exports from colliding with the ZIP attachment manifest and kept exported entries consistent with packaged attachments (PR #1004)
 
 ## [7.3.2] - 13 October 2026
 
