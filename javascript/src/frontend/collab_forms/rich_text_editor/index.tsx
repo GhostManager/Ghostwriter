@@ -119,6 +119,7 @@ export function Toolbar(props: {
     editor: Editor | null;
     extra?: (editor: Editor) => React.ReactNode;
     history?: boolean;
+    comments?: boolean;
     profile?: "compact" | "standard" | "narrative" | "full";
 }) {
     const editor = props.editor;
@@ -241,7 +242,7 @@ export function Toolbar(props: {
                     <FontAwesomeIcon icon={faCode} />
                 </FormatButton>
                 <LinkButton editor={editor} />
-                <CommentButton editor={editor} />
+                {props.comments && <CommentButton editor={editor} />}
                 <FormatButton
                     editor={editor}
                     chain={(c) => c.toggleSubscript()}
@@ -619,7 +620,7 @@ export default function RichTextEditor(props: {
             }
         >
             <EditorContext.Provider value={{ editor }}>
-                <Toolbar editor={editor} extra={props.toolbarExtra} />
+                <Toolbar editor={editor} extra={props.toolbarExtra} comments />
                 <EditorContent
                     editor={editor}
                     className="collab-editor-content"

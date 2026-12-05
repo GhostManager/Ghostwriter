@@ -2,7 +2,7 @@ import Collaboration from "@tiptap/extension-collaboration";
 import { EditorContent, useEditor } from "@tiptap/react";
 import { createRoot } from "react-dom/client";
 import * as Y from "yjs";
-import CommentButton from "../../../src/frontend/collab_forms/rich_text_editor/comment";
+import { Toolbar } from "../../../src/frontend/collab_forms/rich_text_editor";
 import { createGhostwriterExtensions } from "../../../src/tiptap_gw";
 
 const sharedDocument = new Y.Doc();
@@ -36,10 +36,10 @@ function CollaborativeEditor({ content }: { content?: string }) {
     });
 
     return (
-        <>
-            {editor && <CommentButton editor={editor} />}
+        <div className="collab-editor">
+            <Toolbar editor={editor} comments />
             <EditorContent editor={editor} />
-        </>
+        </div>
     );
 }
 

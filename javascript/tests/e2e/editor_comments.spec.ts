@@ -7,7 +7,26 @@ import {
 
 let assets: EditorAssets;
 test.beforeAll(async () => {
-    assets = await buildEditorAssets();
+    assets = await buildEditorAssets(
+        "tests/e2e/fixtures/collaborative_editor.tsx"
+    );
+});
+
+test("standalone editors do not offer comments", async ({ page }) => {
+    const standaloneAssets = await buildEditorAssets();
+    await renderEditor(
+        page,
+        standaloneAssets,
+        "light",
+        "<p>Project description</p>"
+    );
+    await page.locator(".tiptap").selectText();
+    await expect(
+        page.getByRole("button", { name: "Bold", exact: true })
+    ).toBeVisible();
+    await expect(
+        page.getByRole("button", { name: "Comment", exact: true })
+    ).toHaveCount(0);
 });
 
 test("deleting the final comment can be saved or cancelled", async ({
@@ -181,9 +200,6 @@ for (const syncBetweenSaves of [true, false]) {
         browser,
         page: first,
     }) => {
-        const collaborativeAssets = await buildEditorAssets(
-            "tests/e2e/fixtures/collaborative_editor.tsx"
-        );
         const second = await browser.newPage();
         try {
             const original = encodeURIComponent(
@@ -197,11 +213,11 @@ for (const syncBetweenSaves of [true, false]) {
             );
             await renderEditor(
                 first,
-                collaborativeAssets,
+                assets,
                 "light",
                 `<p><span data-gw-comments="${original}">Commented text</span></p>`
             );
-            await renderEditor(second, collaborativeAssets, "light", "");
+            await renderEditor(second, assets, "light", "");
             const firstEditor = first.locator(".tiptap .gw-comment");
             const secondEditor = second.locator(".tiptap .gw-comment");
             await expect(firstEditor).toHaveText("Commented text");
