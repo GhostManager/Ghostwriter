@@ -10768,6 +10768,12 @@ a.report-item-title {
   color: var(--gw-text-muted);
 }
 
+.library-tag-slate {
+  color: var(--gw-text-strong);
+  background: color-mix(in srgb, var(--gw-information-slate) 12%, var(--gw-surface));
+  border-color: color-mix(in srgb, var(--gw-information-slate) 32%, var(--gw-border));
+}
+
 .finding-severity-badge {
   --finding-severity-color: var(--gw-information-slate);
 

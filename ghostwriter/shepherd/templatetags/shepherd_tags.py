@@ -33,3 +33,30 @@ def category_value(value):
         rendered_categories = [category_value(category) for category in value]
         return ", ".join(category for category in rendered_categories if category)
     return str(value)
+
+
+@register.filter
+def category_values(value):
+    """Flatten categorization JSON into individual display labels."""
+    if value is None:
+        return []
+    if isinstance(value, dict):
+        category_list = []
+        for category in value.values():
+            category_list.extend(category_values(category))
+        return category_list
+    if isinstance(value, set):
+        category_list = []
+        for category in sorted(value, key=str):
+            category_list.extend(category_values(category))
+        return category_list
+    if isinstance(value, (list, tuple)):
+        category_list = []
+        for category in value:
+            category_list.extend(category_values(category))
+        return category_list
+    if isinstance(value, str):
+        return [category.strip() for category in value.split(",") if category.strip()]
+
+    category = str(value).strip()
+    return [category] if category else []

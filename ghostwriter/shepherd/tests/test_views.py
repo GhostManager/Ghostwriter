@@ -11,6 +11,7 @@ from django.test import Client, TestCase
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.encoding import force_str
+from django.utils.formats import date_format
 
 # 3rd Party Libraries
 from bs4 import BeautifulSoup
@@ -250,20 +251,47 @@ class DomainListViewTests(TestCase):
         DomainStatus.objects.all().delete()
 
         available_status = DomainStatusFactory(domain_status="Available", id=1)
-        other_status = DomainStatusFactory(domain_status="Other", id=2)
+        unavailable_status = DomainStatusFactory(domain_status="Unavailable", id=2)
+        cls.expired_status = DomainStatusFactory(domain_status="Expired", id=3)
+        cls.user = UserFactory(password=PASSWORD)
         DomainFactory(name="specterops.io", categorization={"vendor": "business"}, domain_status=available_status)
         DomainFactory(name="ghostwriter.wiki", categorization={"vendor": "media"}, domain_status=available_status)
         DomainFactory(name="specterpops.com", categorization={"vendor": "malicious"}, domain_status=available_status)
-        DomainFactory(name="unavailable.com", categorization={"vendor": "uncategorized"}, domain_status=other_status)
+        cls.checked_out_domain = DomainFactory(
+            name="unavailable.com",
+            categorization={"vendor": "uncategorized"},
+            domain_status=unavailable_status,
+        )
         DomainFactory(
             name="expired.com",
             categorization={"vendor": "uncategorized"},
-            domain_status=available_status,
+            domain_status=cls.expired_status,
             expiration=timezone.now() - timedelta(days=1),
             expired=True,
             auto_renew=False,
         )
-        cls.user = UserFactory(password=PASSWORD)
+        cls.older_checkout_project = ProjectFactory(
+            end_date=timezone.now().date() + timedelta(days=30)
+        )
+        ProjectAssignmentFactory(project=cls.older_checkout_project, operator=cls.user)
+        HistoryFactory(
+            domain=cls.checked_out_domain,
+            client=cls.older_checkout_project.client,
+            project=cls.older_checkout_project,
+            operator=cls.user,
+            start_date=timezone.now().date() - timedelta(days=14),
+            end_date=cls.older_checkout_project.end_date,
+        )
+        cls.checked_out_project = ProjectFactory(end_date=timezone.now().date() + timedelta(days=14))
+        ProjectAssignmentFactory(project=cls.checked_out_project, operator=cls.user)
+        HistoryFactory(
+            domain=cls.checked_out_domain,
+            client=cls.checked_out_project.client,
+            project=cls.checked_out_project,
+            operator=cls.user,
+            start_date=timezone.now().date() - timedelta(days=2),
+            end_date=cls.checked_out_project.end_date,
+        )
         cls.uri = reverse("shepherd:domains")
 
     def setUp(self):
@@ -300,13 +328,56 @@ class DomainListViewTests(TestCase):
         self.assertContains(response, "library-table library-table-wide")
         self.assertContains(response, 'data-internal-name="health">Health</th>')
         self.assertContains(response, "library-tag library-tag-success")
-        self.assertContains(response, "library-tag library-tag-neutral library-tag-date")
-        self.assertContains(response, 'class="fas fa-hourglass-start"')
         self.assertContains(response, 'class="column-picker-toggle collapsed"')
-        self.assertContains(response, "library-filter-boolean")
+        self.assertContains(response, 'data-internal-name="categorization">Categorization</th>')
         self.assertContains(response, 'data-1p-ignore="true"', count=2)
         self.assertNotContains(response, "btn btn-info col-2")
         self.assertNotContains(response, 'id="domain-library-results-title"')
+        self.assertNotContains(response, "Filter Expired")
+        self.assertNotContains(response, "library-filter-boolean")
+        self.assertNotContains(response, 'data-internal-name="expiry"')
+        self.assertNotContains(response, 'data-internal-name="note"')
+        self.assertContains(response, "5: {sorter: 'sugar'}")
+
+    def test_checked_out_status_uses_slate_badge_and_age_is_plain_text(self):
+        response = self.client_auth.get(self.uri, {"domain_status": self.checked_out_domain.domain_status_id})
+        self.assertEqual(response.status_code, 200)
+        page = BeautifulSoup(response.content, "html.parser")
+        status = page.select_one('td[data-label="Status"] .library-tag-slate')
+        self.assertEqual(status.get_text(strip=True), "Checked Out")
+        self.assertEqual(page.select_one('th[data-internal-name="age"]').get_text(strip=True), "Age")
+        age = page.select_one('td[data-label="Age"]')
+        self.assertEqual(age.get_text(strip=True), self.checked_out_domain.get_domain_age_display())
+        self.assertIsNone(age.find())
+
+    def test_expiration_column_is_visible_by_default_and_highlights_dates(self):
+        today = date.today()
+        available_status = DomainStatusFactory._meta.model.objects.get(domain_status="Available")
+        for days_until_expiration, auto_renew, badge, label in (
+            (-1, False, "library-tag-danger", "Expired"),
+            (30, False, "library-tag-warning", "Expiring soon"),
+            (31, False, "library-tag-neutral", None),
+            (7, True, "library-tag-neutral", None),
+        ):
+            with self.subTest(days_until_expiration=days_until_expiration, auto_renew=auto_renew):
+                expiration = today + timedelta(days=days_until_expiration)
+                domain = DomainFactory(expiration=expiration, auto_renew=auto_renew, domain_status=available_status)
+                response = self.client_auth.get(self.uri, {"domain": domain.name})
+                self.assertEqual(response.status_code, 200)
+                page = BeautifulSoup(response.content, "html.parser")
+                header = page.select_one('th[data-internal-name="expiration"]')
+                self.assertFalse(header.has_attr("data-hide-default"))
+                purchase_date = page.select_one('td[data-label="Purchase Date"] time.library-tag-neutral')
+                self.assertEqual(purchase_date["datetime"], domain.creation.isoformat())
+                displayed_date = page.select_one('td[data-label="Expiration Date"] time')
+                self.assertEqual(displayed_date["datetime"], expiration.isoformat())
+                self.assertEqual(displayed_date.get_text(strip=True), date_format(expiration, "DATE_FORMAT"))
+                self.assertIn("library-tag-date", displayed_date["class"])
+                self.assertIn(badge, displayed_date["class"])
+                if label:
+                    self.assertEqual(displayed_date.find("i")["aria-label"], label)
+                else:
+                    self.assertIsNone(displayed_date.find("i"))
 
     def test_custom_context_exists(self):
         response = self.client_auth.get(self.uri)
@@ -360,10 +431,12 @@ class DomainListViewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(response.context["filter"].qs), 5)
 
-        # With a filter provided, the filter won't add an exclusion for status, so we should see 4
-        response = self.client_auth.get(f"{self.uri}?exclude_expired=on")
+        # The Expired status is the only expired-domain control.
+        response = self.client_auth.get(
+            f"{self.uri}?domain_status={self.expired_status.pk}&exclude_expired=on"
+        )
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(len(response.context["filter"].qs), 4)
+        self.assertEqual(len(response.context["filter"].qs), 1)
 
         response = self.client_auth.get(f"{self.uri}?domain=spec")
         self.assertEqual(response.status_code, 200)
@@ -386,7 +459,158 @@ class DomainListViewTests(TestCase):
         response = self.client_auth.get(self.uri)
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Business, Technology")
+        self.assertContains(
+            response,
+            '<span class="library-tag library-tag-neutral mb-1">Business</span>',
+        )
+        self.assertContains(
+            response,
+            '<span class="library-tag library-tag-neutral mb-1">Technology</span>',
+        )
+
+    def test_view_labels_missing_categorization(self):
+        domain = DomainFactory._meta.model.objects.first()
+        domain.categorization = None
+        domain.save(update_fields=["categorization"])
+
+        response = self.client_auth.get(self.uri)
+
+        self.assertContains(
+            response,
+            '<span class="text-body-secondary">Not categorized</span>',
+        )
+
+    def test_view_escapes_category_tags(self):
+        category_payload = "<script>window.domainCategoryXss=true</script>"
+        domain = DomainFactory._meta.model.objects.first()
+        domain.categorization = {"source": category_payload}
+        domain.save(update_fields=["categorization"])
+
+        response = self.client_auth.get(self.uri)
+
+        self.assertNotContains(response, category_payload)
+
+    def test_checked_out_domain_shows_accessible_project_end_date(self):
+        response = self.client_auth.get(f"{self.uri}?domain_status=2")
+
+        self.assertContains(response, "Project ends")
+        page = BeautifulSoup(response.content, "html.parser")
+        project_end = page.select_one('td[data-label="Status"] time.library-tag-neutral')
+        self.assertEqual(project_end["datetime"], self.checked_out_project.end_date.isoformat())
+        self.assertContains(
+            response,
+            date_format(self.checked_out_project.end_date, "DATE_FORMAT"),
+        )
+
+    def test_checked_out_domain_uses_most_recent_checkout(self):
+        unavailable_status = DomainStatusFactory._meta.model.objects.get(domain_status="Unavailable")
+        domain = DomainFactory(name="rechecked-out.example", domain_status=unavailable_status)
+        older_project = ProjectFactory(
+            start_date=timezone.now().date() + timedelta(days=14),
+            end_date=timezone.now().date() + timedelta(days=60),
+        )
+        current_project = ProjectFactory(
+            start_date=timezone.now().date() - timedelta(days=14),
+            end_date=timezone.now().date() + timedelta(days=45),
+        )
+        ProjectAssignmentFactory(project=older_project, operator=self.user)
+        ProjectAssignmentFactory(project=current_project, operator=self.user)
+        HistoryFactory(
+            domain=domain,
+            client=older_project.client,
+            project=older_project,
+            operator=self.user,
+            start_date=older_project.start_date,
+            end_date=older_project.end_date,
+        )
+        HistoryFactory(
+            domain=domain,
+            client=current_project.client,
+            project=current_project,
+            operator=self.user,
+            start_date=current_project.start_date,
+            end_date=current_project.end_date,
+        )
+
+        response = self.client_auth.get(f"{self.uri}?domain_status=2")
+
+        self.assertContains(
+            response,
+            date_format(current_project.end_date, "DATE_FORMAT"),
+        )
+        self.assertNotContains(
+            response,
+            date_format(older_project.end_date, "DATE_FORMAT"),
+        )
+
+    def test_checked_out_domain_hides_inaccessible_project_end_date(self):
+        user = UserFactory(password=PASSWORD)
+        ProjectAssignmentFactory(project=self.older_checkout_project, operator=user)
+        client = Client()
+        self.assertTrue(client.login(username=user.username, password=PASSWORD))
+
+        response = client.get(f"{self.uri}?domain_status=2")
+
+        self.assertNotContains(response, "Project ends")
+
+    def test_checked_out_domain_hides_completed_project_end_date(self):
+        unavailable_status = DomainStatusFactory._meta.model.objects.get(domain_status="Unavailable")
+        completed_project = ProjectFactory(end_date=timezone.now().date() - timedelta(days=1))
+        ProjectAssignmentFactory(project=completed_project, operator=self.user)
+        completed_domain = DomainFactory(
+            name="completed-checkout.example",
+            domain_status=unavailable_status,
+        )
+        HistoryFactory(
+            domain=completed_domain,
+            client=completed_project.client,
+            project=completed_project,
+            operator=self.user,
+            start_date=timezone.now().date() - timedelta(days=7),
+            end_date=completed_project.end_date,
+        )
+
+        response = self.client_auth.get(f"{self.uri}?domain_status=2")
+
+        self.assertNotContains(
+            response,
+            date_format(completed_project.end_date, "DATE_FORMAT"),
+        )
+
+    def test_view_all_domains_includes_checked_out_domains(self):
+        DomainFactory._meta.model.objects.exclude(pk=self.checked_out_domain.pk).delete()
+
+        response = self.client_auth.get(self.uri)
+        self.assertContains(response, "No matching domains")
+        page = BeautifulSoup(response.content, "html.parser")
+        action = page.find("a", string="View all domains")
+        self.assertIsNotNone(action)
+
+        response = self.client_auth.get(action["href"])
+        self.assertContains(response, self.checked_out_domain.name)
+        self.assertNotContains(response, "No matching domains")
+
+    def test_empty_library_and_empty_filter_have_distinct_messages(self):
+        DomainFactory._meta.model.objects.exclude(pk=self.checked_out_domain.pk).delete()
+
+        response = self.client_auth.get(self.uri)
+
+        self.assertContains(response, "No matching domains")
+        self.assertNotContains(response, "No domains yet")
+
+        DomainFactory._meta.model.objects.all().delete()
+
+        response = self.client_auth.get(self.uri)
+
+        self.assertContains(response, "No domains yet")
+        self.assertNotContains(response, "No matching domains")
+
+        available_status = DomainStatusFactory._meta.model.objects.get(pk=1)
+        DomainFactory(name="available.example", domain_status=available_status)
+        response = self.client_auth.get(f"{self.uri}?domain=does-not-match")
+
+        self.assertContains(response, "No matching domains")
+        self.assertNotContains(response, "No domains yet")
 
 
 class DomainDetailViewTests(TestCase):

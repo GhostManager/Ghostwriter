@@ -4,7 +4,10 @@
 from django.test import SimpleTestCase
 
 # Ghostwriter Libraries
-from ghostwriter.shepherd.templatetags.shepherd_tags import category_value
+from ghostwriter.shepherd.templatetags.shepherd_tags import (
+    category_value,
+    category_values,
+)
 
 
 class CategoryValueTests(SimpleTestCase):
@@ -31,3 +34,19 @@ class CategoryValueTests(SimpleTestCase):
             category_value(["technology", "business"]),
             "technology, business",
         )
+
+
+class CategoryValuesTests(SimpleTestCase):
+    def test_values_are_flattened_into_individual_display_tags(self):
+        value = {
+            "VirusTotal": "business, technology",
+            "additional": ["security", {"nested": "finance"}],
+        }
+
+        self.assertEqual(
+            category_values(value),
+            ["business", "technology", "security", "finance"],
+        )
+
+    def test_empty_values_are_omitted(self):
+        self.assertEqual(category_values({"empty": [None, "", []]}), [])

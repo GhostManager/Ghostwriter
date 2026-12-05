@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [7.3.7] - 4 December 2026
+
 ### Added
 
 * Added filters for choosing an activity log or selecting projects and clients when creating service tokens
@@ -17,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * Removed duplicate project choices from the service token creation form
 * Fixed tab changes adding extra browser history entries and kept direct tab links current during keyboard navigation
 * Matched the Domain and Server Connections table headers to the other project dashboard tables
+* Improved Domain Library filtering and empty states, added category chips and checkout project end dates, and highlighted approaching and past expiration dates in the visible Expiration Date column (closes #1014)
 
 ## [7.3.6] - 25 November 2026
 
