@@ -20,6 +20,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * Fixed a collaborative rich-text editor startup crash observed in Firefox by waiting for the editor view before attaching inline comment and evidence listeners
 
+### Security
+
+* Updated Django to 5.2.20 to incorporate upstream security fixes ([Django release notes](https://docs.djangoproject.com/en/5.2/releases/5.2.20/))
+* Updated DOMPurify to 3.5.0 in `npm` and in the activity log's bundled offline copy
+* Updated `ws` to v8.23.1
+
 ## [7.3.7] - 4 December 2026
 
 ### Added
