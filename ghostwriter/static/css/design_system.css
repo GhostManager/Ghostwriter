@@ -9107,6 +9107,17 @@ a.report-item-title {
   }
 }
 
+/* Bound the detail workspace so full-width cards can use their whole interior. */
+.finding-detail-page {
+  max-width: 72rem;
+  margin-inline: auto;
+}
+
+.finding-detail-page .detail-prose {
+  max-width: none;
+  overflow-wrap: anywhere;
+}
+
 .finding-detail-workspace {
   margin-top: 1.25rem;
 }
