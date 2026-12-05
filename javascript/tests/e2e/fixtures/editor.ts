@@ -12,9 +12,11 @@ const javascriptRoot = path.resolve(
 const staticRoot = path.join(javascriptRoot, "../ghostwriter/static");
 export type EditorAssets = Map<string, string | Uint8Array>;
 
-export async function buildEditorAssets(): Promise<EditorAssets> {
+export async function buildEditorAssets(
+    entry = "src/frontend/standalone_tiptap.tsx"
+): Promise<EditorAssets> {
     const assets: EditorAssets = new Map();
-    // Bundle the real standalone editor without a server, database, or saved edits.
+    // Bundle the editor without a server, database, or saved edits.
     const result = await build({
         configFile: false,
         root: javascriptRoot,
@@ -23,10 +25,7 @@ export async function buildEditorAssets(): Promise<EditorAssets> {
         build: {
             write: false,
             rollupOptions: {
-                input: path.join(
-                    javascriptRoot,
-                    "src/frontend/standalone_tiptap.tsx"
-                ),
+                input: path.join(javascriptRoot, entry),
                 output: { entryFileNames: "editor.js" },
             },
         },

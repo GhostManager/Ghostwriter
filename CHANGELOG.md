@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+* Added inline comment threads to collaborative rich-text editors so reviewers can comment on selected text, reply, and resolve discussions. Thanks to [@domwhewell-sage](https://github.com/domwhewell-sage) for the contribution ([#960](https://github.com/GhostManager/Ghostwriter/pull/960)).
 * Added filters for choosing an activity log or selecting projects and clients when creating service tokens
 * Added project status filters to the log and project pickers when creating service tokens
 
