@@ -69,7 +69,7 @@
         "@yaireo/tagify": "^4.33.1",
         "ae-cvss-calculator": "^1.0.4",
         "bootstrap": "5.3.8",
-        "dompurify": "^3.4.17",
+        "dompurify": "^3.5.0",
         "happy-dom": "^21.0.4",
         "pino": "^9.6.0",
         "react": "^19.0.0",
