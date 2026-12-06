@@ -8,7 +8,7 @@ from django.test import SimpleTestCase, TestCase
 
 # 3rd Party Libraries
 import jinja2
-from docxtpl import RichText as DocxRichText
+from docform import RichText as DocxRichText
 from jinja2.exceptions import SecurityError
 
 # Ghostwriter Libraries
