@@ -34,7 +34,7 @@ django-q2==1.10.0
 djangorestframework-api-key==3.1.0
 docutils==0.23
 # docform, a maintained fork of python-docx-template
-docform[subdoc]==1.0.2
+docform[subdoc]==1.1.0
 dnspython==2.9.2
 jinja2==3.1.6
 # Forked version of python-docx with additional features for Ghostwriter
