@@ -1,7 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import DOMPurify from "dompurify";
 import { Window } from "happy-dom";
+import { once } from "node:events";
 import { readFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -23,8 +25,81 @@ const buttonMarkup = document.querySelector("#columnSelectDropdown")!.outerHTML;
 const columnsMarkup = document.querySelector("#columnSelect")!.outerHTML;
 const script = readFileSync(path.join(staticRoot, "js/oplog.js"), "utf8");
 
+async function restrictNetworkToOrigin(page: Page, origin: string) {
+    const context = page.context();
+    const externalOrigins = new Set<string>();
+    const session = await context.newCDPSession(page);
+    // Playwright routes only the first request in a redirect chain. Pause each hop in Chromium.
+    session.on("Fetch.requestPaused", async ({ request, requestId }) => {
+        const requestOrigin = new URL(request.url).origin;
+        if (requestOrigin === origin) {
+            await session.send("Fetch.continueRequest", { requestId });
+            return;
+        }
+        externalOrigins.add(requestOrigin);
+        await session.send("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" });
+    });
+    await session.send("Fetch.enable", { patterns: [{ urlPattern: "*", requestStage: "Request" }] });
+    context.on("request", (request) => {
+        const requestURL = new URL(request.url());
+        if (["http:", "https:"].includes(requestURL.protocol) && requestURL.origin !== origin) {
+            externalOrigins.add(requestURL.origin);
+        }
+    });
+    const websocketOrigin = origin.replace(/^http/, "ws");
+    await context.routeWebSocket((url) => url.origin !== websocketOrigin, (socket) => {
+        externalOrigins.add(new URL(socket.url()).origin);
+        return socket.close();
+    });
+    return externalOrigins;
+}
+
+async function listenOnLoopback(server: Server) {
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Missing loopback address");
+    return `http://127.0.0.1:${address.port}`;
+}
+
 test.describe("Activity log without external network access", () => {
     test.use({ serviceWorkers: "block" });
+
+    test("blocks a cross-origin asset redirect after a same-origin hop", async ({ page }) => {
+        let externalRequests = 0;
+        const external = createServer((_, response) => {
+            externalRequests++;
+            response.end("External asset");
+        });
+        const local = createServer((request, response) => {
+            if (request.url === "/first-hop") {
+                response.writeHead(302, { Location: "/second-hop" }).end();
+            } else if (request.url === "/second-hop") {
+                response.writeHead(302, { Location: `${externalOrigin}/asset` }).end();
+            } else {
+                response.writeHead(200, { "Content-Type": "text/html" }).end("<h1>Activity log</h1>");
+            }
+        });
+        let externalOrigin: string;
+        try {
+            externalOrigin = await listenOnLoopback(external);
+            const origin = await listenOnLoopback(local);
+            const externalOrigins = await restrictNetworkToOrigin(page, origin);
+            await page.goto(origin);
+
+            const reachedAsset = await page.evaluate(() =>
+                fetch("/first-hop").then(() => true, () => false)
+            );
+            expect(reachedAsset).toBe(false);
+            expect([...externalOrigins]).toEqual([externalOrigin]);
+            expect(externalRequests).toBe(0);
+        } finally {
+            local.close();
+            external.close();
+            local.closeAllConnections();
+            external.closeAllConnections();
+        }
+    });
 
     test("loads the bundled DOMPurify and displays entry details", async ({
         baseURL,
@@ -40,18 +115,7 @@ test.describe("Activity log without external network access", () => {
         if (!baseURL) throw new Error("Set GW_BASE_URL to a running Ghostwriter instance.");
 
         const origin = new URL(baseURL).origin;
-        const websocketOrigin = origin.replace(/^http/, "ws");
-        const blockedOrigins = new Set<string>();
-        await context.route("**/*", (route) => {
-            const requestOrigin = new URL(route.request().url()).origin;
-            if (requestOrigin === origin) return route.continue();
-            blockedOrigins.add(requestOrigin);
-            return route.abort();
-        });
-        await context.routeWebSocket((url) => url.origin !== websocketOrigin, (socket) => {
-            blockedOrigins.add(new URL(socket.url()).origin);
-            return socket.close();
-        });
+        const externalOrigins = await restrictNetworkToOrigin(page, origin);
 
         await page.goto("/oplog/");
         const login = page.locator(".auth-login-form");
@@ -81,7 +145,7 @@ test.describe("Activity log without external network access", () => {
         await expect(row, "The first activity log needs an entry").toBeVisible();
         await row.click();
         await expect(page.locator("#oplogDetailContent")).toBeVisible();
-        expect([...blockedOrigins]).toEqual([]);
+        expect([...externalOrigins]).toEqual([]);
     });
 });
 

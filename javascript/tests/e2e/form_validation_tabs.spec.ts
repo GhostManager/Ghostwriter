@@ -5,22 +5,29 @@ import { fileURLToPath } from "node:url";
 const ghostwriterRoot = new URL("../../../ghostwriter/", import.meta.url);
 
 for (const templateName of ["base_generic.html", "base_generic_empty.html"]) {
-    test(`${templateName} opens the first invalid tab in the submitted form`, async ({
-        page,
-    }) => {
-        const template = readFileSync(
-            new URL(`templates/${templateName}`, ghostwriterRoot),
-            "utf8"
-        );
-        const validation = template.match(
-            /\{% comment %\} Switch to Tab with Invalid Inputs \{% endcomment %\}\s*<script>([\s\S]*?)<\/script>/
-        )?.[1];
-        if (!validation)
-            throw new Error(`Validation script missing from ${templateName}`);
+    for (const submission of [
+        "click",
+        "dynamic click",
+        "requestSubmit",
+    ] as const) {
+        test(`${templateName} opens the first invalid tab on ${submission}`, async ({
+            page,
+        }) => {
+            const template = readFileSync(
+                new URL(`templates/${templateName}`, ghostwriterRoot),
+                "utf8"
+            );
+            const validation = template.match(
+                /\{% comment %\} Switch to Tab with Invalid Inputs \{% endcomment %\}\s*<script>([\s\S]*?)<\/script>/
+            )?.[1];
+            if (!validation)
+                throw new Error(
+                    `Validation script missing from ${templateName}`
+                );
 
-        const errors: string[] = [];
-        page.on("pageerror", (error) => errors.push(error.message));
-        await page.setContent(`
+            const errors: string[] = [];
+            page.on("pageerror", (error) => errors.push(error.message));
+            const markup = `
             <form><input required aria-label="Unrelated required field"></form>
             <form id="test-form">
                 <nav class="nav nav-tabs" role="tablist">
@@ -39,52 +46,67 @@ for (const templateName of ["base_generic.html", "base_generic_empty.html"]) {
                     <div id="notes" class="tab-pane"><textarea required aria-label="Notes"></textarea></div>
                 </div>
                 <input id="submit-id-test" type="submit" value="Save">
-            </form>`);
-        await page.addStyleTag({
-            path: fileURLToPath(
-                new URL(
-                    "static/vendor/bootstrap/5.3.8/css/bootstrap.min.css",
-                    ghostwriterRoot
-                )
-            ),
-        });
-        for (const asset of [
-            "js/jquery-3.6.1.min.js",
-            "vendor/bootstrap/5.3.8/js/bootstrap.bundle.min.js",
-        ]) {
-            await page.addScriptTag({
+            </form>`;
+            await page.setContent(
+                submission === "dynamic click"
+                    ? '<main id="form-container"></main>'
+                    : markup
+            );
+            await page.addStyleTag({
                 path: fileURLToPath(
-                    new URL(`static/${asset}`, ghostwriterRoot)
+                    new URL(
+                        "static/vendor/bootstrap/5.3.8/css/bootstrap.min.css",
+                        ghostwriterRoot
+                    )
                 ),
             });
-        }
-        await page.addScriptTag({ content: validation });
-        await page.locator("#test-form").evaluate((form) => {
-            form.addEventListener("submit", (event) => {
-                event.preventDefault();
-                form.setAttribute("data-submitted", "true");
+            for (const asset of [
+                "js/jquery-3.6.1.min.js",
+                "vendor/bootstrap/5.3.8/js/bootstrap.bundle.min.js",
+            ]) {
+                await page.addScriptTag({
+                    path: fileURLToPath(
+                        new URL(`static/${asset}`, ghostwriterRoot)
+                    ),
+                });
+            }
+            await page.addScriptTag({ content: validation });
+            if (submission === "dynamic click") {
+                await page
+                    .locator("#form-container")
+                    .evaluate((container, html) => {
+                        container.innerHTML = html;
+                    }, markup);
+            }
+            const form = page.locator("#test-form");
+            await form.evaluate((form) => {
+                form.addEventListener("submit", (event) => {
+                    event.preventDefault();
+                    form.setAttribute("data-submitted", "true");
+                });
             });
-        });
 
-        const save = page.getByRole("button", { name: "Save" });
-        await save.click();
-        await expect(
-            page.getByRole("tab", { name: "Project" })
-        ).toHaveAttribute("aria-selected", "true");
-        await page
-            .getByRole("combobox", { name: "Project" })
-            .selectOption("demo");
-        await save.click();
-        await expect(page.getByRole("tab", { name: "Notes" })).toHaveAttribute(
-            "aria-selected",
-            "true"
-        );
-        await page.getByRole("textbox", { name: "Notes" }).fill("Ready");
-        await save.click();
-        await expect(page.locator("#test-form")).toHaveAttribute(
-            "data-submitted",
-            "true"
-        );
-        expect(errors).toEqual([]);
-    });
+            const submit = () =>
+                submission === "requestSubmit"
+                    ? form.evaluate((element: HTMLFormElement) =>
+                          element.requestSubmit()
+                      )
+                    : page.getByRole("button", { name: "Save" }).click();
+            await submit();
+            await expect(
+                page.getByRole("tab", { name: "Project" })
+            ).toHaveAttribute("aria-selected", "true");
+            await page
+                .getByRole("combobox", { name: "Project" })
+                .selectOption("demo");
+            await submit();
+            await expect(
+                page.getByRole("tab", { name: "Notes" })
+            ).toHaveAttribute("aria-selected", "true");
+            await page.getByRole("textbox", { name: "Notes" }).fill("Ready");
+            await submit();
+            await expect(form).toHaveAttribute("data-submitted", "true");
+            expect(errors).toEqual([]);
+        });
+    }
 }
