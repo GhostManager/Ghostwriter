@@ -443,17 +443,11 @@
   <script>
     // Open tab with the first invalid/missing field on submission but before POST
     $('[id^="submit-id-"]').click(function () {
-      $(':input:invalid').each(function () {
-        // Find the tab-pane that this element is inside, and get the id
-        let $closest = $(this).closest('.tab-pane');
-        let id = $closest.attr('id');
-
-        // Find the link that corresponds to the pane and have it show
+      const invalidField = this.form?.querySelector('input:invalid, select:invalid, textarea:invalid');
+      const id = invalidField?.closest('.tab-pane')?.id;
+      if (id) {
         $('.nav a[data-bs-target="#' + id + '"], .nav a[href="#' + id + '"]').first().tab('show');
-
-        // Only want to do it once
-        return false;
-      });
+      }
     });
     // Open tab with the first invalid/missing field when returning from a POST that failed validation
     $(window).on('load', function () {
