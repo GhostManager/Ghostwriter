@@ -441,20 +441,17 @@
 
   {% comment %} Switch to Tab with Invalid Inputs {% endcomment %}
   <script>
-    // Open tab with the first invalid/missing field on submission but before POST
-    $('[id^="submit-id-"]').click(function () {
-      $(':input:invalid').each(function () {
-        // Find the tab-pane that this element is inside, and get the id
-        let $closest = $(this).closest('.tab-pane');
-        let id = $closest.attr('id');
+    // Native invalid events do not bubble. Capture them before the browser focuses the field.
+    document.addEventListener('invalid', function (event) {
+      const field = event.target;
+      const firstInvalid = field.form?.querySelector('input:invalid, select:invalid, textarea:invalid');
+      if (field !== firstInvalid) return;
 
-        // Find the link that corresponds to the pane and have it show
+      const id = field.closest('.tab-pane')?.id;
+      if (id) {
         $('.nav a[data-bs-target="#' + id + '"], .nav a[href="#' + id + '"]').first().tab('show');
-
-        // Only want to do it once
-        return false;
-      });
-    });
+      }
+    }, true);
     // Open tab with the first invalid/missing field when returning from a POST that failed validation
     $(window).on('load', function () {
       $('input.is-invalid').each(function () {

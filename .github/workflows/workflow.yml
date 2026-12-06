@@ -52,6 +52,10 @@ jobs:
         working-directory: javascript
         run: npm run test:collab-graphql-auth
 
+      - name: Check the activity log's offline DOMPurify copy
+        working-directory: javascript
+        run: npm run check:dompurify
+
   run-unit-tests:
     runs-on: ubuntu-latest
     steps:
