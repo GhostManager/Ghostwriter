@@ -6,8 +6,8 @@ The following versions are supported with security updates. In general, you shou
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 7.1.x   | :white_check_mark: |
-| < 7.1.x | :x:                |
+| 7.3.x   | :white_check_mark: |
+| < 7.3.x | :x:                |
 
 ## Reporting a Vulnerability
 
