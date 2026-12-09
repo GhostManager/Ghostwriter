@@ -582,7 +582,9 @@
     });
 
     $(document).ready(function () {
-      $('#confirm-token-modal').modal('show');
+      $('#confirm-token-modal').on('hidden.bs.modal', function () {
+        $(this).remove();
+      }).modal('show');
       let tokenMaxLifetimeDays = {{ general_config.token_max_lifetime_days }};
 
       function padDatePart(value) {
@@ -645,20 +647,55 @@
         return true;
       }
 
-      function showReplacementTokenModal(replacementToken) {
-        let modalHtml = '<div class="modal" data-bs-backdrop="static" data-bs-keyboard="false" tabindex="-1" role="dialog" aria-hidden="false">' +
-          '<div class="modal-dialog token-modal modal-dialog-centered" role="document">' +
-          '<div class="modal-content">' +
-          '<div class="modal-header"><h5 class="modal-title">Your Replacement Token</h5></div>' +
-          '<div class="modal-body confirm-token"><code></code></div>' +
-          '<div class="modal-footer d-flex flex-column align-items-stretch">' +
-          '<p class="mb-2 text-start">Please store it somewhere safe; you will not be able to see it again!</p>' +
-          '<button type="button" class="btn btn-danger align-self-end" data-bs-dismiss="modal">I Saved It</button>' +
-          '</div>' +
-          '</div></div></div>';
-        let $replacementModal = $(modalHtml);
+      let tokenCopyPending = false;
+      $(document).on('click', '.js-copy-token', async function () {
+        if (tokenCopyPending) return;
 
-        $replacementModal.find('code').text(replacementToken);
+        tokenCopyPending = true;
+        this.setAttribute('aria-disabled', 'true');
+        const modal = this.closest('.modal');
+        const token = modal.querySelector('.js-token-value');
+        const status = modal.querySelector('.js-token-copy-status');
+        const label = this.querySelector('span');
+        const icon = this.querySelector('i');
+
+        try {
+          if (navigator.clipboard?.writeText) {
+            await navigator.clipboard.writeText(token.value);
+          } else {
+            token.focus();
+            token.select();
+            if (!document.execCommand('copy')) {
+              throw new Error('Clipboard unavailable');
+            }
+            this.focus();
+          }
+          label.textContent = 'Copied';
+          icon.classList.replace('fa-copy', 'fa-check');
+          this.classList.add('is-copied');
+          status.textContent = 'Token copied to clipboard.';
+          status.classList.add('visually-hidden');
+        } catch {
+          label.textContent = 'Copy';
+          icon.classList.replace('fa-check', 'fa-copy');
+          this.classList.remove('is-copied');
+          status.textContent = 'Clipboard unavailable. Select and copy the token manually.';
+          status.classList.remove('visually-hidden');
+          if (token.isConnected) {
+            token.focus();
+            token.select();
+          }
+        } finally {
+          tokenCopyPending = false;
+          this.removeAttribute('aria-disabled');
+        }
+      });
+
+      function showReplacementTokenModal(replacementToken) {
+        const template = document.querySelector('#replacement-token-modal-template');
+        const $replacementModal = $(template.content.firstElementChild.cloneNode(true));
+
+        $replacementModal.find('.js-token-value').val(replacementToken);
         $('body').append($replacementModal);
         $replacementModal.on('hidden.bs.modal', function () {
           $replacementModal.remove();
@@ -841,25 +878,19 @@
 
   {% for message in messages %}
     {% if "api-token" in message.tags or "service-token" in message.tags %}
-      <div class="modal" id="confirm-token-modal" data-bs-backdrop="static" data-bs-keyboard="false" tabindex="-1"
-           caller-id="" role="dialog" aria-labelledby="confirm-token-modal-label" aria-hidden="false">
-        <div class="modal-dialog token-modal modal-dialog-centered" role="document">
-          <div class="modal-content">
-            <div class="modal-header">
-              <h5 class="modal-title">{% if "replacement-token" in message.tags %}Your Replacement Token{% elif "service-token" in message.tags %}Your New Service Token{% else %}Your New Token{% endif %}</h5>
-            </div>
-            <div class="modal-body confirm-token">
-              <code>{{ message }}</code>
-            </div>
-            <div class="modal-footer d-flex flex-column align-items-stretch">
-              <p class="mb-2 text-start">Please store it somewhere safe; you will not be able to see it again!</p>
-              <button type="button" class="btn btn-danger align-self-end" data-bs-dismiss="modal">I Saved It</button>
-            </div>
-          </div>
-        </div>
-      </div>
+      {% if "replacement-token" in message.tags %}
+        {% include "users/snippets/token_value_modal.html" with modal_id="confirm-token-modal" title="Your Replacement Token" token=message only %}
+      {% elif "service-token" in message.tags %}
+        {% include "users/snippets/token_value_modal.html" with modal_id="confirm-token-modal" title="Your New Service Token" token=message only %}
+      {% else %}
+        {% include "users/snippets/token_value_modal.html" with modal_id="confirm-token-modal" title="Your New Token" token=message only %}
+      {% endif %}
     {% endif %}
   {% endfor %}
+
+  <template id="replacement-token-modal-template">
+    {% include "users/snippets/token_value_modal.html" with modal_id="replacement-token-modal" title="Your Replacement Token" only %}
+  </template>
 
   <div class="modal fade" id="edit-token-expiry-modal" tabindex="-1" role="dialog"
        aria-labelledby="edit-token-expiry-modal-label" aria-hidden="true">

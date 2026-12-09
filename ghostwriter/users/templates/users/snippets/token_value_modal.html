@@ -1,0 +1,25 @@
+<div class="modal" id="{{ modal_id }}" data-bs-backdrop="static" data-bs-keyboard="false" tabindex="-1"
+     aria-labelledby="{{ modal_id }}-label" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered token-modal">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="{{ modal_id }}-label">{{ title }}</h5>
+      </div>
+      <div class="modal-body text-start">
+        <p class="alert alert-warning">This token is shown once. Store it somewhere safe before closing this dialog.</p>
+        <div class="confirm-token">
+          <label class="fw-semibold mb-1" for="{{ modal_id }}-value">Token value</label>
+          <textarea id="{{ modal_id }}-value" class="form-control js-token-value no-auto-rich-text"
+                    rows="3" readonly>{{ token|default_if_none:"" }}</textarea>
+        </div>
+        <p class="js-token-copy-status visually-hidden mt-2 mb-0" role="status"></p>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline-secondary token-copy-button js-copy-token">
+          <i class="fas fa-copy fa-fw" aria-hidden="true"></i> <span>Copy</span>
+        </button>
+        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">I Saved It</button>
+      </div>
+    </div>
+  </div>
+</div>
