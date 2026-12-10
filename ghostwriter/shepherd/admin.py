@@ -2,6 +2,7 @@
 
 # Django Imports
 from django.contrib import admin
+from django.db import transaction
 
 # 3rd Party Libraries
 from import_export.admin import ImportExportModelAdmin
@@ -92,6 +93,9 @@ class HistoryAdmin(admin.ModelAdmin):
         ("Misc", {"fields": ("description",)}),
     )
 
+    def get_readonly_fields(self, request, obj=None):
+        return ("domain",) if obj else ()
+
 
 @admin.register(DomainNote)
 class DomainNoteAdmin(admin.ModelAdmin):
@@ -130,7 +134,7 @@ class DomainAdmin(ImportExportModelAdmin):
     )
     list_display_links = ("domain_status", "name")
     list_editable = ("reset_dns",)
-    readonly_fields = ("last_health_check",)
+    readonly_fields = ("last_health_check", "expired")
     fieldsets = (
         (
             "General Information",
@@ -173,6 +177,14 @@ class DomainAdmin(ImportExportModelAdmin):
 
     def get_queryset(self, request):
         return super().get_queryset(request).prefetch_related("tags")
+
+    @transaction.atomic
+    def save_model(self, request, obj, form, change):
+        if change:
+            obj.refresh_from_db(fields=["registrar_locked"], from_queryset=Domain.objects.select_for_update())
+        if not change or {"expiration", "auto_renew"}.intersection(form.changed_data):
+            obj.expired = obj.expired_by_date()
+        super().save_model(request, obj, form, change)
 
     def tag_list(self, obj):
         return ", ".join(o.name for o in obj.tags.all())

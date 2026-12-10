@@ -1,0 +1,7 @@
+{% if domain.is_expired %}
+  <span class="library-tag library-tag-danger">Expired</span>
+{% elif domain.registrar_locked %}
+  <span class="library-tag library-tag-warning"><i class="fas fa-lock" aria-hidden="true"></i> Locked</span>
+{% else %}
+  <span class="library-tag {% if domain.can_checkout %}library-tag-success{% else %}library-tag-neutral{% endif %}">{{ domain.domain_status }}</span>
+{% endif %}

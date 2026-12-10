@@ -71,6 +71,7 @@ from ghostwriter.shepherd.models import (
     TransientServer,
 )
 from ghostwriter.shepherd.resources import DomainResource, StaticServerResource
+from ghostwriter.shepherd.templatetags.shepherd_tags import category_values
 
 # Using __name__ resolves to ghostwriter.shepherd.views
 logger = logging.getLogger(__name__)
@@ -243,7 +244,7 @@ class DomainRelease(RoleBasedAccessControlMixin, SingleObjectMixin, View):
         # Reset domain status to ``Available`` and commit the change
         domain_instance = Domain.objects.get(pk=obj.domain.id)
         domain_instance.domain_status = DomainStatus.objects.get(domain_status="Available")
-        domain_instance.save()
+        domain_instance.save(update_fields=["domain_status"])
         # Set the release date to now so historical record is accurate
         obj.end_date = date.today()
         obj.save()
@@ -674,11 +675,7 @@ def update(request):
         cat_last_update_completed = ""
         cat_last_update_time = ""
         cat_last_result = ""
-        try:
-            expired_status = DomainStatus.objects.get(domain_status="Expired")
-        except DomainStatus.DoesNotExist:
-            expired_status = None
-        total_domains = Domain.objects.all().exclude(domain_status=expired_status).count()
+        total_domains = Domain.objects.active().count()
         try:
             update_time = round(total_domains * sleep_time / 60, 2)
         except ZeroDivisionError:
@@ -870,16 +867,7 @@ class DomainListView(RoleBasedAccessControlMixin, ListView):
         # Build autocomplete list
         for domain in domains:
             self.autocomplete.append(domain.name)
-            if domain.categorization:
-                try:
-                    for _, value in domain.categorization.items():
-                        if "," in value:
-                            for item in value.split(","):
-                                self.autocomplete.append(item.strip().lower())
-                        else:
-                            self.autocomplete.append(value.lower())
-                except Exception as e:
-                    logger.error("Failed to parse categorization autocomplete entries for %s: %s", domain.name, e)
+            self.autocomplete.extend(category.lower() for category in category_values(domain.categorization))
 
         if "domain" in self.request.GET:
             search_term = self.request.GET.get("domain").strip()
@@ -902,6 +890,7 @@ class DomainListView(RoleBasedAccessControlMixin, ListView):
         data = request.GET.copy()
         if len(data) == 0:
             data["domain_status"] = 1
+        data.setdefault("exclude_expired", "true")
         queryset = self.get_queryset()
         domains_filter = DomainFilter(data, queryset=queryset, request=self.request)
         tags = get_tags_for_queryset(queryset)
@@ -1000,7 +989,7 @@ class ServerListView(RoleBasedAccessControlMixin, ListView):
 
 class BurnDomain(RoleBasedAccessControlMixin, SingleObjectMixin, View):
     """
-    Update the ``health_status``, ``domain_status``, and ``burned_explanation`` fields
+    Update the ``health_status`` and ``burned_explanation`` fields
     for an individual :model:`shepherd.Domain`.
 
     **Context**
@@ -1028,14 +1017,19 @@ class BurnDomain(RoleBasedAccessControlMixin, SingleObjectMixin, View):
         super().setup(request, *args, **kwargs)
         self.domain = self.get_object()
 
+    @transaction.atomic
     def post(self, request, *args, **kwargs):
         form = BurnForm(request.POST)
         if form.is_valid():
-            self.domain.domain_status = DomainStatus.objects.get(domain_status="Burned")
             self.domain.health_status = HealthStatus.objects.get(health_status="Burned")
             self.domain.burned_explanation = form.cleaned_data["burned_explanation"]
-            self.domain.last_used_by = request.user
-            self.domain.save()
+            self.domain.virustotal_burned = False
+            self.domain.virustotal_recovery = form.cleaned_data["virustotal_recovery"]
+            self.domain.save(
+                update_fields=["health_status", "burned_explanation", "virustotal_burned", "virustotal_recovery"]
+            )
+            if self.domain.virustotal_recovery:
+                Domain.objects.filter(pk=self.domain.pk).update(virustotal_recovery=True)
             messages.warning(request, "Domain has been marked as burned.", extra_tags="alert-warning")
         return HttpResponseRedirect(
             "{}#health".format(reverse("shepherd:domain_detail", kwargs={"pk": self.domain.pk}))
@@ -1100,16 +1094,18 @@ class HistoryCreate(RoleBasedAccessControlMixin, CreateView):
     def get_initial(self):
         return {"domain": self.domain}
 
+    @transaction.atomic
     def form_valid(self, form):
-        obj = form.save(commit=False)
-        obj.domain = self.domain
-        obj.operator = self.request.user
-        obj.save()
+        domain = Domain.objects.select_for_update().get(pk=self.domain.pk)
+        if not domain.can_checkout:
+            form.add_error("domain", "This domain is unavailable for checkout.")
+            return self.form_invalid(form)
 
-        # Update the domain status and commit it
-        self.domain.last_used_by = self.request.user
-        self.domain.domain_status = DomainStatus.objects.get(domain_status="Unavailable")
-        self.domain.save()
+        form.instance.domain = domain
+        form.instance.operator = self.request.user
+        domain.last_used_by = self.request.user
+        domain.domain_status = DomainStatus.objects.get(domain_status="Unavailable")
+        domain.save(update_fields=["last_used_by", "domain_status"])
         return super().form_valid(form)
 
     def get_success_url(self):

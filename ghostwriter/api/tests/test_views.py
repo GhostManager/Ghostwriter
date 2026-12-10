@@ -1576,6 +1576,7 @@ class HasuraCheckoutTests(TestCase):
         cls.unavailable_domain = DomainFactory(domain_status=cls.domain_unavailable)
         cls.expired_domain = DomainFactory(
             expiration=timezone.now() - timedelta(days=1),
+            auto_renew=False,
             domain_status=cls.domain_available,
         )
 
@@ -1907,6 +1908,32 @@ class HasuraCheckoutTests(TestCase):
             "message": "Domain is expired",
             "extensions": {
                 "code": "DomainExpired",
+            },
+        }
+        self.assertJSONEqual(force_str(response.content), result)
+
+    def test_graphql_checkout_registrar_locked_domain(self):
+        self.domain.registrar_locked = True
+        self.domain.save(update_fields=["registrar_locked"])
+        _, token = generate_user_jwt(self.user)
+        data = self.generate_domain_data(
+            self.project.pk, self.domain.pk, self.activity.pk
+        )
+        response = self.client.post(
+            self.domain_uri,
+            data=data,
+            content_type="application/json",
+            **{
+                "HTTP_HASURA_ACTION_SECRET": f"{ACTION_SECRET}",
+                "HTTP_AUTHORIZATION": f"Bearer {token}",
+            },
+        )
+        self.assertEqual(response.status_code, 400)
+
+        result = {
+            "message": "Domain is locked by its registrar",
+            "extensions": {
+                "code": "DomainLocked",
             },
         }
         self.assertJSONEqual(force_str(response.content), result)
@@ -3006,9 +3033,11 @@ class GraphqlDomainUpdateEventTests(TestCase):
         cls.user = UserFactory(password=PASSWORD)
         cls.uri = reverse("api:graphql_domain_update_event")
         cls.available_status = DomainStatusFactory(domain_status="Available")
-        cls.expired_status = DomainStatusFactory(domain_status="Expired")
         cls.domain = DomainFactory(
-            name="chrismaddalena.com", domain_status=cls.expired_status
+            name="chrismaddalena.com",
+            domain_status=cls.available_status,
+            expiration=date.today() - timedelta(days=1),
+            auto_renew=False,
         )
         cls.sample_data = {
             "event": {
@@ -3018,13 +3047,13 @@ class GraphqlDomainUpdateEventTests(TestCase):
                         "registrar": "Hover",
                         "description": "<p>The personal website and blog of Christopher Maddalena</p>",
                         "last_health_check": "",
-                        "auto_renew": True,
+                        "auto_renew": False,
                         "expiration": "2023-03-25",
                         "reset_dns": False,
                         "vt_permalink": "",
                         "burned_explanation": "",
                         "creation": "2010-03-25",
-                        "domain_status_id": cls.expired_status.id,
+                        "domain_status_id": cls.available_status.id,
                         "last_used_by_id": "",
                         "name": "Chrismaddalena.com",
                         "categorization": "",
@@ -3053,15 +3082,13 @@ class GraphqlDomainUpdateEventTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.domain.refresh_from_db()
         self.assertEqual(self.domain.name, "chrismaddalena.com")
-        self.assertEqual(self.domain.domain_status, self.expired_status)
+        self.assertEqual(self.domain.domain_status, self.available_status)
         self.assertTrue(self.domain.expired)
 
-        self.domain.domain_status = self.available_status
-        self.domain.save()
-
-        self.sample_data["event"]["data"]["new"][
-            "domain_status_id"
-        ] = self.available_status.id
+        self.sample_data["event"]["data"]["old"] = self.sample_data["event"]["data"]["new"].copy()
+        self.domain.expiration = date.today() + timedelta(days=365)
+        self.domain.save(update_fields=["expiration"])
+        self.sample_data["event"]["data"]["new"]["expiration"] = self.domain.expiration.isoformat()
         response = self.client.post(
             self.uri,
             content_type="application/json",

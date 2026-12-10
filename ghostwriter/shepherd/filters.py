@@ -18,6 +18,7 @@ from crispy_forms.helper import FormHelper
 from crispy_forms.layout import Div, HTML, ButtonHolder, Column, Layout, Row, Submit
 
 # Ghostwriter Libraries
+from ghostwriter.modules.custom_layout_object import SwitchToggle
 from ghostwriter.modules.shared import search_tags
 from ghostwriter.shepherd.models import Domain, DomainStatus, HealthStatus, ServerStatus
 
@@ -73,6 +74,11 @@ class DomainFilter(django_filters.FilterSet):
         widget=forms.CheckboxSelectMultiple,
         label="",
     )
+    exclude_expired = django_filters.BooleanFilter(
+        label="Hide expired domains",
+        widget=forms.CheckboxInput,
+        method="filter_expired",
+    )
 
     class Meta:
         model = Domain
@@ -109,7 +115,7 @@ class DomainFilter(django_filters.FilterSet):
                         ),
                         HTML(
                             """
-                            <label for="div_id_domain_status" class="mt-3">Domain Status</label>
+                            <label for="div_id_domain_status" class="mt-3">Inventory Status</label>
                             """
                         ),
                         Row(
@@ -120,15 +126,15 @@ class DomainFilter(django_filters.FilterSet):
                         ),
                         HTML(
                           """
-                          <label for="div_id_health_status" class-"mt-3">Health Status</label>
+                          <label for="div_id_health_status" class="mt-3">Health Status</label>
                           """
                         ),
                         Row(
-                            Column(
-                                InlineCheckboxes("health_status"),
-                            ),
+                            Column(InlineCheckboxes("health_status")),
                             css_class="row g-3",
                         ),
+                        HTML('<input type="hidden" name="exclude_expired" value="false">'),
+                        SwitchToggle("exclude_expired", wrapper_class="mt-3"),
                         ButtonHolder(
                             Submit("submit_btn", "Filter", css_class="btn btn-primary"),
                             HTML(
@@ -149,6 +155,9 @@ class DomainFilter(django_filters.FilterSet):
     def search_tags(self, queryset, name, value):
         """Filter domains by tags."""
         return search_tags(queryset, value)
+
+    def filter_expired(self, queryset, name, value):
+        return queryset.active() if value else queryset
 
     def search_name_and_category(self, queryset, name, value):
         """

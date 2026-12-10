@@ -126,7 +126,19 @@ class ActivityType(models.Model):
         return self.activity
 
 
-class DomainManager(models.Manager):  # pragma: no cover
+class DomainQuerySet(models.QuerySet):
+    @staticmethod
+    def expiration_filter():
+        return Q(expired=True) | Q(expiration__lt=date.today(), auto_renew=False)
+
+    def expired(self):
+        return self.filter(self.expiration_filter())
+
+    def active(self):
+        return self.exclude(self.expiration_filter())
+
+
+class DomainManager(models.Manager.from_queryset(DomainQuerySet)):
     def get_by_natural_key(self, name):
         return self.get(name=name)
 
@@ -179,6 +191,7 @@ class Domain(models.Model):
         blank=True,
         help_text="Categories applied to this domain in JSON format - e.g., `{'source': 'category',}`",
     )
+    virustotal_tags = models.JSONField("VirusTotal Tags", default=list, db_default=[], blank=True, editable=False)
     description = models.TextField(
         "Description",
         default="",
@@ -190,6 +203,15 @@ class Domain(models.Model):
         default="",
         blank=True,
         help_text="Provide details such as how the domain was detected, why it was blacklisted for spam, if it was flagged with a bad category, etc.",
+    )
+    # Registrar-reported lock that blocks checkout, rather than routine transfer protection.
+    registrar_locked = models.BooleanField(default=False, db_default=False, editable=False)
+    virustotal_burned = models.BooleanField(default=False, db_default=False, editable=False)
+    virustotal_recovery = models.BooleanField(
+        "VirusTotal recovery",
+        default=False,
+        db_default=False,
+        help_text="Choose when a clean VirusTotal report can restore Questionable or Burned health to Healthy.",
     )
     auto_renew = models.BooleanField(
         "Auto Renew",
@@ -255,11 +277,23 @@ class Domain(models.Model):
         self.name = self.name.lower().replace(" ", "")
         super().clean(*args, **kwargs)
 
+    @property
+    def burned_by_virustotal(self):
+        """Whether VirusTotal owns the domain's current burn decision."""
+        return self.virustotal_burned and getattr(self.health_status, "health_status", None) == "Burned"
+
+    @property
+    def can_recover_with_virustotal(self):
+        return self.virustotal_recovery and getattr(self.health_status, "health_status", None) in (
+            "Questionable",
+            "Burned",
+        )
+
     def get_domain_age(self):
         """
         Calculate the domain's age based on the current date and the instance's ``creation`` value.
         """
-        if self.is_expired():
+        if self.is_expired() and self.expiration < date.today():
             time_delta = self.expiration - self.creation
         else:
             time_delta = date.today() - self.creation
@@ -281,14 +315,19 @@ class Domain(models.Model):
         return f"{years} {year_label}, {remaining_days} {day_label}"
 
     def is_expired(self):
-        """
-        Check if the domain's expiration DateField value is in the past.
-        """
-        expired = False
-        if date.today() > self.expiration:
-            if not self.auto_renew:
-                expired = True
-        return expired
+        """Check the recorded registrar state and the current expiration date."""
+        return self.expired or self.expired_by_date()
+
+    def expired_by_date(self):
+        return not self.auto_renew and self.expiration < date.today()
+
+    @property
+    def can_checkout(self):
+        return (
+            not self.is_expired()
+            and not self.registrar_locked
+            and getattr(self.domain_status, "domain_status", None) == "Available"
+        )
 
     def is_expiring_soon(self):
         """

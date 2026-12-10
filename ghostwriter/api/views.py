@@ -527,7 +527,10 @@ class HasuraCheckoutView(JwtRequiredMixin, HasuraActionView):
             else:
                 object_id = self.input["serverId"]
             try:
-                self.object = self.model.objects.get(id=object_id)
+                objects = self.model.objects
+                if self.status_model == DomainStatus:
+                    objects = objects.select_for_update()
+                self.object = objects.get(id=object_id)
             except (Domain.DoesNotExist, StaticServer.DoesNotExist):
                 return JsonResponse(
                     utils.generate_hasura_error_payload(
@@ -541,7 +544,17 @@ class HasuraCheckoutView(JwtRequiredMixin, HasuraActionView):
                 self.unavailable_status = DomainStatus.objects.get(
                     domain_status="Unavailable"
                 )
-                if self.object.domain_status == self.unavailable_status:
+                if self.object.is_expired():
+                    return JsonResponse(
+                        utils.generate_hasura_error_payload("Domain is expired", "DomainExpired"),
+                        status=400,
+                    )
+                if self.object.registrar_locked:
+                    return JsonResponse(
+                        utils.generate_hasura_error_payload("Domain is locked by its registrar", "DomainLocked"),
+                        status=400,
+                    )
+                if not self.object.can_checkout:
                     return JsonResponse(
                         utils.generate_hasura_error_payload(
                             "Domain is unavailable", "DomainUnavailable"
@@ -1336,22 +1349,13 @@ class GraphqlCheckoutDomain(HasuraCheckoutView):
         "endDate",
     ]
 
+    @transaction.atomic
     def post(self, request, *args, **kwargs):
         # Run the shared checkout validation first.
         result = self.validate_checkout_request()
         # If validation fails, return the error response
         if result:
             return result
-        # Otherwise, continue with the logic specific to this checkout action
-        expired = self.object.expiration < date.today()
-        if expired:
-            return JsonResponse(
-                utils.generate_hasura_error_payload(
-                    "Domain is expired", "DomainExpired"
-                ),
-                status=400,
-            )
-
         try:
             if not self.description:
                 self.description = ""
@@ -1369,7 +1373,7 @@ class GraphqlCheckoutDomain(HasuraCheckoutView):
             # Update the domain status and commit it
             self.object.last_used_by = self.user_obj
             self.object.domain_status = self.unavailable_status
-            self.object.save()
+            self.object.save(update_fields=["last_used_by", "domain_status"])
             data = {
                 "result": "success",
             }
@@ -2042,10 +2046,12 @@ class GraphqlDomainUpdateEvent(HasuraEventView):
 
     def post(self, request, *args, **kwargs):
         instance = Domain.objects.get(id=self.new_data["id"])
-        instance.expired = False
-        if instance.domain_status.domain_status == "Expired":
-            instance.expired = True
-        instance.save()
+        fields = ["name"]
+        old = self.old_data or {}
+        if not old or any(old.get(field) != self.new_data.get(field) for field in ("expiration", "auto_renew")):
+            instance.expired = instance.expired_by_date()
+            fields.append("expired")
+        instance.save(update_fields=fields)
         return JsonResponse(self.data, status=self.status)
 
 

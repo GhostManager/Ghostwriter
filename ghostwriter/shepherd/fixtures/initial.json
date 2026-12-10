@@ -76,20 +76,6 @@
     }
   },
   {
-    "model": "shepherd.domainstatus",
-    "pk": 4,
-    "fields": {
-      "domain_status": "Burned"
-    }
-  },
-  {
-    "model": "shepherd.domainstatus",
-    "pk": 5,
-    "fields": {
-      "domain_status": "Expired"
-    }
-  },
-  {
     "model": "shepherd.serverstatus",
     "pk": 1,
     "fields": {

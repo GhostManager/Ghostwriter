@@ -14,7 +14,7 @@
         <span class="detail-eyebrow">Domain</span>
         <h2>{{ domain.name }}</h2>
         <div class="detail-tag-list" aria-label="Domain status and tags">
-          <span class="library-tag {% if domain.domain_status.domain_status == 'Available' %}library-tag-success{% else %}library-tag-danger{% endif %}">{{ domain.domain_status }}</span>
+          {% include "snippets/domain_inventory_badge.html" %}
           <span class="library-tag {% if domain.health_status.health_status == 'Healthy' %}library-tag-success{% else %}library-tag-danger{% endif %}">{{ domain.health_status }}</span>
           {% for tag in domain.tags.names %}<span class="library-tag library-tag-neutral">{{ tag|bleach }}</span>{% endfor %}
         </div>
@@ -25,12 +25,12 @@
         <div class="dropdown-menu dropdown-menu-end" aria-labelledby="domain-actions-button">
       {% if domain.is_expired is False %}
         <a class="dropdown-item icon edit-icon" href="{% url 'shepherd:domain_update' domain.id %}">Edit</a>
-        {% if domain.domain_status.domain_status == "Available" or domain.domain_status.domain_status == "Burned" %}
+        {% if domain.can_checkout %}
           <a class="dropdown-item icon checkout-icon" href="{% url 'shepherd:checkout' domain.id %}">Checkout Domain</a>
         {% else %}
           <a class="dropdown-item icon block-icon" href="#">Domain Unavailable</a>
         {% endif %}
-        {% if domain.health_status.health_status == "Healthy" %}
+        {% if domain.health_status.health_status != "Burned" %}
           <a class="dropdown-item icon burn-icon" href="{% url 'shepherd:burn' domain.id %}">Mark Burned</a>
         {% endif %}
       {%  else %}
@@ -63,16 +63,16 @@
         <div class="detail-layout">
           {% if domain.is_expired %}
             <div class="context-note infrastructure-status-note infrastructure-status-note-danger" role="alert">
-              <i class="fas fa-exclamation-triangle" aria-hidden="true"></i>
-              <div><strong>Domain expired.</strong> It cannot be checked out and its data is read-only. Managers and admins can update the expiration date.</div>
+              <i class="fas fa-calendar-times" aria-hidden="true"></i>
+              <div><strong>Domain expired.</strong> Checkout and health refresh are unavailable. Managers and admins can update the expiration date after renewal.</div>
             </div>
           {% endif %}
 
           <section class="detail-panel" aria-labelledby="domain-details-heading">
             <dl class="detail-grid">
               <div class="detail-field">
-                <dt>Status</dt>
-                <dd><span class="library-tag {% if domain.domain_status.domain_status == 'Available' %}library-tag-success{% else %}library-tag-danger{% endif %}">{{ domain.domain_status }}</span></dd>
+                <dt>{% if domain.is_expired %}Registration{% else %}Inventory status{% endif %}</dt>
+                <dd>{% include "snippets/domain_inventory_badge.html" %}</dd>
               </div>
               <div class="detail-field">
                 <dt>Registrar</dt>
@@ -131,7 +131,7 @@
         </header>
 
         {% if domain.reset_dns %}
-          <div class="context-note mb-3" role="note">
+          <div class="context-note infrastructure-status-note mb-3" role="note">
             <i class="fas fa-sync-alt" aria-hidden="true"></i>
             <div><strong>Automatic DNS reset enabled.</strong> Ghostwriter will reset records after use when the registrar supports it.</div>
           </div>
@@ -185,31 +185,80 @@
         {% if domain.is_expired or not vt_config.enable %}
           <div class="context-note infrastructure-status-note infrastructure-status-note-warning mb-3" role="note">
             <i class="fas fa-exclamation-triangle" aria-hidden="true"></i>
-            <div><strong>Categorization refresh is unavailable.</strong> VirusTotal integration is disabled or the domain is expired.</div>
+            <div>
+              <strong>Categorization refresh unavailable.</strong>
+              {% if domain.is_expired %}
+                This domain has expired.
+              {% else %}
+                The VirusTotal integration is disabled.
+              {% endif %}
+            </div>
           </div>
         {% endif %}
 
         <div class="detail-layout">
           <section class="detail-panel" aria-labelledby="domain-health-heading">
-            <p class="detail-prose">Domain health changes when a third party applies an undesirable category or VirusTotal reports positive detections.</p>
+            <p class="detail-prose">An undesirable category or a malicious scanner verdict can mark a domain as burned.</p>
             <dl class="detail-grid mt-3">
-              <div class="detail-field"><dt>Status</dt><dd><span class="library-tag {% if domain.domain_status.domain_status == 'Available' %}library-tag-success{% else %}library-tag-danger{% endif %}">{{ domain.domain_status }}</span></dd></div>
-              <div class="detail-field"><dt>Health</dt><dd><span class="library-tag {% if domain.health_status.health_status == 'Healthy' %}library-tag-success{% else %}library-tag-danger{% endif %}">{{ domain.health_status }}</span></dd></div>
+              <div class="detail-field"><dt>{% if domain.is_expired %}Registration{% else %}Inventory status{% endif %}</dt><dd>{% include "snippets/domain_inventory_badge.html" %}</dd></div>
+              <div class="detail-field"><dt>Health status</dt><dd><span class="library-tag {% if domain.health_status.health_status == 'Healthy' %}library-tag-success{% elif domain.health_status.health_status == 'Burned' %}library-tag-danger{% else %}library-tag-warning{% endif %}">{{ domain.health_status }}</span></dd></div>
               <div class="detail-field"><dt>Whois privacy</dt><dd><span class="library-tag {% if domain.whois_status.whois_status == 'Enabled' %}library-tag-success{% else %}library-tag-danger{% endif %}">{{ domain.whois_status }}</span></dd></div>
               <div class="detail-field"><dt>Last update</dt><dd class="operator-data">{% if domain.last_health_check %}{{ domain.last_health_check|naturalday:"DATE_FORMAT" }}{% else %}<span class="detail-empty">No record</span>{% endif %}</dd></div>
+              {% if domain.virustotal_tags %}
+                <div class="detail-field">
+                  <dt>
+                    VirusTotal tags
+                    <button type="button" class="btn btn-sm border-0 px-1 py-0 text-body-secondary"
+                            aria-label="About VirusTotal tags" data-bs-toggle="tooltip"
+                            title="VirusTotal supplies these tags. Use them as context when making operational security decisions.">
+                      <i class="fas fa-question-circle" aria-hidden="true"></i>
+                    </button>
+                  </dt>
+                  <dd class="d-flex flex-wrap gap-1">
+                    {% for tag in domain.virustotal_tags %}
+                      <span class="library-tag library-tag-neutral text-wrap text-break">{{ tag }}</span>
+                    {% endfor %}
+                  </dd>
+                </div>
+              {% endif %}
             </dl>
           </section>
 
-          {% if domain.health_status.health_status == "Burned" %}
+          {% if domain.health_status.health_status == "Burned" or domain.health_status.health_status == "Questionable" %}
             <section class="detail-panel" aria-labelledby="domain-burned-heading">
-              <div class="detail-panel-header">
-                <div><span class="detail-eyebrow">Health review</span><h5 id="domain-burned-heading">Why this domain is burned</h5></div>
+              <div class="detail-panel-header flex-wrap">
+                <h5 id="domain-burned-heading">Why this domain is {{ domain.health_status|lower }}</h5>
+                {% if domain.health_status.health_status == "Burned" %}
+                  <div class="d-flex flex-wrap align-items-center gap-2">
+                    <span class="detail-eyebrow mb-0">Burn source</span>
+                    {% if domain.burned_by_virustotal %}
+                      <span class="library-tag library-tag-neutral text-wrap">VirusTotal</span>
+                    {% else %}
+                      <span class="library-tag library-tag-neutral text-wrap">Operator or other source</span>
+                    {% endif %}
+                  </div>
+                {% endif %}
               </div>
+              {% if domain.can_recover_with_virustotal or domain.health_status.health_status == "Burned" %}
+                <p class="detail-prose mb-3">
+                  {% if domain.can_recover_with_virustotal %}
+                    {% if domain.is_expired %}
+                      Automatic recovery is unavailable while this domain is expired.
+                    {% elif not vt_config.enable %}
+                      Automatic recovery is unavailable while VirusTotal is disabled.
+                    {% else %}
+                      A clean VirusTotal recheck can restore this domain to Healthy.
+                    {% endif %}
+                  {% else %}
+                    An operator must review and clear this burn.
+                  {% endif %}
+                </p>
+              {% endif %}
               <div class="detail-prose" data-rich-text-tables>
                 {% if domain.burned_explanation %}
                   {{ domain.burned_explanation|bleach|linebreaks }}
                 {% else %}
-                  <p class="mb-0">No explanation has been recorded. <a class="clickable" href="{% url 'shepherd:burn' domain.id %}">Add one now</a>.</p>
+                  <p class="mb-0">No health explanation has been recorded.{% if not domain.is_expired %} <a class="clickable" href="{% url 'shepherd:domain_update' domain.id %}#health">Add one now</a>.{% endif %}</p>
                 {% endif %}
               </div>
             </section>

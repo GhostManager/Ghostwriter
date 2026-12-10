@@ -2,8 +2,8 @@
 # -*- coding: utf-8 -*-
 
 """
-This module contains the ``DomainReview`` class. The class checks if a domain name is
-properly categorized, has not been flagged in VirusTotal, or tagged with a bad category.
+This module contains the ``DomainReview`` class for checking domain categories and
+scanner verdicts in VirusTotal.
 """
 
 # Standard Libraries
@@ -43,17 +43,22 @@ class DomainReview:
 
     # API endpoints
     VIRUSTOTAL_BASE_API_URL = "https://www.virustotal.com/api/v3"
+    SCANNER_VERDICTS = {"harmless", "undetected", "suspicious", "malicious"}
 
     # Categories we don't want to see
     # These are lowercase to avoid inconsistencies with how each service might return the categories
     blocklist = [
         "adult/mature content",
+        "bot networks",
         "extreme",
         "gambling",
         "hacking",
+        "known infection source",
         "malicious outbound data/botnets",
         "malicious sources",
         "malicious sources/malnets",
+        "malware",
+        "malware command and control",
         "malware repository",
         "nudity",
         "phishing",
@@ -163,126 +168,58 @@ class DomainReview:
         """
         lab_results = {}
         for domain in self.domain_queryset:
-            burned = False
-            # Ignore any expired domains because we don't control them anymore
-            if domain.is_expired() is False:
-                domain_categories = {}
-                malicious_scans = []
-                bad_categories = []
-                burned_explanations = []
-                lab_results[domain.id] = {}
-                warnings = []
-                lab_results[domain.id]["domain"] = domain.name
-                lab_results[domain.id]["domain_qs"] = domain
-                lab_results[domain.id]["warnings"] = {}
-                logger.info("Starting domain category update for %s", domain.name)
+            if domain.is_expired():
+                logger.warning("Domain %s is expired, so skipped it", domain.name)
+                continue
 
-                # Sort the domain information from queryset
-                domain_name = domain.name
-                health = domain.health_status
-
-                # Log the previous check date for context during the review.
-                if domain.last_health_check:
-                    logger.info(
-                        "Domain has a prior health check-up date: %s",
-                        domain.last_health_check,
-                    )
-                else:
-                    logger.info("No prior health check; domain purchased on %s", domain.creation)
-                logger.info("Domain is currently considered to be %s", health)
-
-                # Check domain name with VT's Domain Report
-                vt_results = self.get_domain_report(domain_name)
-                if vt_results["result"] == "not_found":
-                    lab_results[domain.id]["error"] = vt_results["error"]
-                    sleep(self.sleep_time)
-                    continue
-                if vt_results["result"] == "success":
-                    logger.info("Received results for %s from VirusTotal", domain_name)
-
-                    domain_categories = {}
-                    lab_results[domain.id]["vt_results"] = vt_results["data"]
-
-                    # Check if the domain is tagged as DGA
-                    if "tags" in vt_results["data"]:
-                        if "dga" in vt_results["data"]["tags"]:
-                            burned = True
-                            burned_explanations.append(
-                                "Domain is tagged with `DGA` for domain generation algorithm, and likely flagged for malware."
-                            )
-
-                    # Check if VT returned the ``categories`` key with a list
-                    if "categories" in vt_results["data"]:
-                        # Store the categories and check each one against the blocklist
-                        domain_categories = vt_results["data"]["categories"]
-                        for source, category in domain_categories.items():
-                            if category.lower() in self.blocklist:
-                                bad_categories.append(category)
-                                logger.warning(
-                                    "%s has assigned %s an undesirable category: %s",
-                                    source,
-                                    domain_name,
-                                    category,
-                                )
-                                burned = True
-                                burned_explanations.append(
-                                    f"{source} has assigned the domain an undesirable category: {category}."
-                                )
-
-                    # Check for any detections
-                    if "last_analysis_stats" in vt_results["data"]:
-                        analysis_stats = vt_results["data"]["last_analysis_stats"]
-                        if analysis_stats["malicious"] > 0:
-                            for scanner, result in vt_results["data"]["last_analysis_results"].items():
-                                if result["category"] == "malicious":
-                                    malicious_scans.append(f"{scanner} ({result['result']})")
-                            burned = True
-                            burned_explanations.append(
-                                "{} VirusTotal scanner(s) flagged the domain as malicious:\n{}".format(
-                                    analysis_stats["malicious"],
-                                    "\n".join(malicious_scans),
-                                )
-                            )
-                            logger.warning(
-                                "%s VirusTotal scanners (%s) flagged the %s as malicious",
-                                analysis_stats["malicious"],
-                                ", ".join(malicious_scans),
-                                domain_name,
-                            )
-
-                    # Check the VT community voting
-                    if "total_votes" in vt_results["data"]:
-                        votes = vt_results["data"]["total_votes"]
-                        if votes["malicious"] > 0:
-                            burned = True
-                            burned_explanations.append(
-                                "There are {} VirusTotal community votes flagging the the domain as malicious.".format(
-                                    votes["malicious"]
-                                )
-                            )
-                            logger.warning(
-                                "There are %s VirusTotal community votes flagging the the domain as malicious.",
-                                votes["malicious"],
-                            )
-
-                else:
-                    lab_results[domain.id]["vt_results"] = "none"
-                    logger.warning("Did not receive results for %s from VirusTotal.", domain_name)
-
-                # Assemble the dictionary to return for this domain
-                lab_results[domain.id]["burned"] = burned
-                lab_results[domain.id]["categories"] = domain_categories
-                lab_results[domain.id]["scanners"] = malicious_scans
-                lab_results[domain.id]["warnings"]["messages"] = warnings
-                lab_results[domain.id]["warnings"]["total"] = len(warnings)
-                if burned:
-                    lab_results[domain.id]["burned_explanation"] = burned_explanations
-
-                # Sleep for a while for VirusTotal's API
-                sleep(self.sleep_time)
+            logger.info("Starting domain category update for %s", domain.name)
+            if domain.last_health_check:
+                logger.info("Domain has a prior health check-up date: %s", domain.last_health_check)
             else:
-                logger.warning(
-                    "Domain %s is expired, so skipped it",
-                    domain.name,
-                )
+                logger.info("No prior health check; domain purchased on %s", domain.creation)
+            logger.info("Domain is currently considered to be %s", domain.health_status)
+
+            vt_results = self.get_domain_report(domain.name)
+            if vt_results["result"] == "not_found":
+                lab_results[domain.id] = {"domain": domain, "error": vt_results["error"]}
+                sleep(self.sleep_time)
+                continue
+
+            logger.info("Received results for %s from VirusTotal", domain.name)
+            report = vt_results["data"]
+            burned_explanations = []
+            for source, category in (report.get("categories") or {}).items():
+                # Some vendors return several period-separated labels in one value.
+                for label in category.split("."):
+                    label = label.strip()
+                    if label.casefold() in self.blocklist:
+                        logger.warning("%s has assigned %s an undesirable category: %s", source, domain.name, label)
+                        burned_explanations.append(
+                            f"{source} has assigned the domain an undesirable category: {label}."
+                        )
+
+            analysis_results = report.get("last_analysis_results") or {}
+            malicious_scans = [
+                f"{scanner} ({result.get('result') or 'malicious'})"
+                for scanner, result in analysis_results.items()
+                if result.get("category") == "malicious"
+            ]
+            analysis_stats = report.get("last_analysis_stats") or {}
+            has_scanner_verdict = any(
+                (analysis_stats.get(verdict) or 0) > 0 for verdict in self.SCANNER_VERDICTS
+            ) or any(result.get("category") in self.SCANNER_VERDICTS for result in analysis_results.values())
+            malicious_count = max(analysis_stats.get("malicious", 0), len(malicious_scans))
+            if malicious_count:
+                explanation = f"{malicious_count} VirusTotal scanner(s) flagged the domain as malicious."
+                burned_explanations.append("\n".join([explanation, *malicious_scans]))
+                logger.warning("%s VirusTotal scanner(s) flagged %s as malicious", malicious_count, domain.name)
+
+            lab_results[domain.id] = {
+                "domain": domain,
+                "vt_results": report,
+                "burned_explanation": burned_explanations,
+                "scanners": malicious_scans,
+                "has_scanner_verdict": has_scanner_verdict,
+            }
+            sleep(self.sleep_time)
         return lab_results

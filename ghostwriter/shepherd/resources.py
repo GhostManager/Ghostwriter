@@ -47,7 +47,7 @@ class DomainResource(resources.ModelResource):
     class Meta:
         model = Domain
         skip_unchanged = False
-        exclude = ("last_used_by", "last_health_check", "vt_permalink")
+        exclude = ("last_used_by", "last_health_check", "vt_permalink", "virustotal_burned", "virustotal_recovery")
 
         export_order = (
             "id",

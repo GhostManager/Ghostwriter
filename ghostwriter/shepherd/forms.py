@@ -1,11 +1,9 @@
 """This contains all the forms used by the Shepherd application."""
 
-# Standard Libraries
-from datetime import date
-
 # Django Imports
 from django import forms
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.urls import reverse
 from django.utils.translation import gettext_lazy as _
 
@@ -24,7 +22,6 @@ from ghostwriter.shepherd.models import (
     Domain,
     DomainNote,
     DomainServerConnection,
-    DomainStatus,
     History,
     ServerHistory,
     TransientServer,
@@ -52,6 +49,8 @@ class CheckoutForm(forms.ModelForm):
 
     def __init__(self, user=None, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        if self.instance.pk:
+            self.fields["domain"].disabled = True
         data_projects_url = reverse("shepherd:ajax_load_projects")
         data_project_url = reverse("shepherd:ajax_load_project")
         overwatch_url = reverse("shepherd:ajax_domain_overwatch")
@@ -141,29 +140,38 @@ class CheckoutForm(forms.ModelForm):
         domain = self.cleaned_data["domain"]
 
         if insert:
-            unavailable = DomainStatus.objects.get(domain_status="Unavailable")
-            if (domain.expiration < date.today() and domain.auto_renew is False) or domain.expired:
+            if domain.is_expired():
                 raise ValidationError(_("This domain has expired!"), code="expired")
-            if domain.domain_status == unavailable:
-                raise ValidationError(
-                    _("Someone beat you to it – This domain has already been checked out!"),
-                    code="unavailable",
-                )
+            if domain.registrar_locked:
+                raise ValidationError(_("This domain is locked by its registrar."), code="registrar_locked")
+            if not domain.can_checkout:
+                raise ValidationError(_("This domain is unavailable for checkout."), code="unavailable")
         return domain
 
 
-class DomainForm(forms.ModelForm):
+class VirusTotalRecoveryForm(forms.ModelForm):
+    virustotal_recovery = forms.BooleanField(
+        label="Allow VirusTotal recovery",
+        required=False,
+        help_text=(
+            "Turn this off to prevent automatic recovery to Healthy. "
+            "VirusTotal still checks the domain and can mark it Burned if it finds a problem."
+        ),
+    )
+
+
+class DomainForm(VirusTotalRecoveryForm):
     """
     Save an individual :model:`shepherd.Domain`.
     """
 
     extra_fields = ExtraFieldsField(Domain._meta.label)
+    virustotal_recovery_present = forms.CharField(initial="1", required=False, widget=forms.HiddenInput)
 
     class Meta:
         model = Domain
         exclude = (
             "last_used_by",
-            "burned_explanation",
             "categorization",
             "dns",
             "expired",
@@ -197,6 +205,8 @@ class DomainForm(forms.ModelForm):
         self.fields["name"].label = "Domain Name"
         self.fields["whois_status"].label = "WHOIS Status"
         self.fields["health_status"].label = "Health Status"
+        self.fields["domain_status"].label = "Inventory Status"
+        self.fields["burned_explanation"].help_text = "Explain a Questionable or Burned health status."
         self.fields["extra_fields"].label = ""
 
         has_extra_fields = bool(self.fields["extra_fields"].specs)
@@ -256,6 +266,9 @@ class DomainForm(forms.ModelForm):
                         Column("health_status", css_class="col-md-6 mb-0"),
                         css_class="row g-3",
                     ),
+                    "burned_explanation",
+                    "virustotal_recovery",
+                    "virustotal_recovery_present",
                     link_css_class="icon heartbeat-icon",
                     css_id="health",
                 ),
@@ -309,16 +322,42 @@ class DomainForm(forms.ModelForm):
             )
         return name
 
+    def clean_burned_explanation(self):
+        if self.add_prefix("burned_explanation") not in self.data:
+            return self.instance.burned_explanation
+        return self.cleaned_data["burned_explanation"]
+
     def clean(self):
-        expiration = self.cleaned_data["expiration"]
-        creation = self.cleaned_data["creation"]
+        cleaned_data = super().clean()
+        expiration = cleaned_data.get("expiration")
+        creation = cleaned_data.get("creation")
 
         # Check if expiration comes before the creation date
-        if expiration < creation:
+        if expiration and creation and expiration < creation:
             raise ValidationError(
                 _("The provided expiration date comes before the purchase date."),
                 code="invalid_date",
             )
+
+        if not cleaned_data.get("virustotal_recovery_present") and self.add_prefix("virustotal_recovery") not in self.data:
+            cleaned_data["virustotal_recovery"] = (
+                "health_status" not in self.changed_data and self.instance.virustotal_recovery
+            )
+        return cleaned_data
+
+    @transaction.atomic
+    def save(self, commit=True):
+        allow_recovery = self.instance.virustotal_recovery
+        health_changed = "health_status" in self.changed_data
+        if not self.instance.pk or {"expiration", "auto_renew"}.intersection(self.changed_data):
+            self.instance.expired = self.instance.expired_by_date()
+        if commit and not self.instance._state.adding:
+            self.instance.refresh_from_db(fields=["registrar_locked"], from_queryset=Domain.objects.select_for_update())
+        domain = super().save(commit=commit)
+        if commit and health_changed and allow_recovery:
+            # The database defaults a new manual health decision to no recovery.
+            Domain.objects.filter(pk=domain.pk).update(virustotal_recovery=True)
+        return domain
 
 
 class DomainLinkForm(forms.ModelForm):
@@ -446,24 +485,24 @@ class DomainNoteForm(forms.ModelForm):
         return note
 
 
-class BurnForm(forms.ModelForm):
+class BurnForm(VirusTotalRecoveryForm):
     """
     Update the ``burned_explanation`` field for an individual :model:`shepherd.Domain`.
     """
 
     class Meta:
         model = Domain
-        fields = ("burned_explanation",)
+        fields = ("burned_explanation", "virustotal_recovery")
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["burned_explanation"].widget.attrs["placeholder"] = "This domain was flagged for..."
         self.helper = FormHelper()
         self.helper.form_method = "post"
-        self.helper.form_show_labels = False
         self.helper.form_show_errors = False
         self.helper.layout = Layout(
             "burned_explanation",
+            "virustotal_recovery",
             ButtonHolder(
                 HTML(
                     """

@@ -47,6 +47,8 @@ The `ghostwriter.shepherd.tasks.fetch_namecheap_domains` task uses the Namecheap
 
 If a Namecheap-registered domain in the Ghostwriter library is not found in the fresh list of domains, the task will mark that domain as expired.
 
+A lock reported by Namecheap appears as Locked in the domain library and blocks new checkouts. The sync leaves domain health, inventory status, and the VirusTotal recovery preference intact. Once a sync confirms the lock was released, the domain can be checked out if it is Available and unexpired. A clean VirusTotal check can restore an eligible domain to Healthy while a registrar lock still blocks checkout.
+
 ## Cloud Monitoring
 
 The `ghostwriter.shepherd.tasks.review_cloud_infrastructure` task uses the Amazon Web Services and Digital Ocean APIs to check all running server instances and compare those to cloud servers attached to projects. If a project is marked as complete, the task will flag any running cloud servers attached to that project for review.
@@ -55,7 +57,7 @@ The task will send a Slack message with all relevant server data to the project'
 
 ## Update Expiration
 
-The `ghostwriter.shepherd.tasks.check_expiration` task checks the expiration dates of all domains in the domain library and compares them to the current date. If the domain is set to auto-renew, the task will increment the expiration date by one year. Otherwise, the task will mark the domain as expired.
+The `ghostwriter.shepherd.tasks.check_expiration` task skips domains already marked expired. It advances the expiration date by one year for auto-renewing domains when renewal is due. For domains without auto-renew, it marks the registration expired after the expiration date passes. The task preserves inventory availability and health.
 
 ## Operation Log Monitor
 
