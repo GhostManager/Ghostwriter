@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+* Added a **Locked** indicator for domains locked by Namecheap
+  * A registrar lock blocks checkout in the UI and GraphQL. After the registrar unlocks the domain, operators can clear the recorded lock in Edit Domain or through GraphQL without waiting for a sync
+  * VirusTotal can still check the domain and restore eligible health to **Healthy** while it is locked
+* Added health explanations for **Questionable** domains, VirusTotal burn attribution, and an **Allow VirusTotal recovery** checkbox
+  * Recovery defaults on for new VirusTotal updates and off for manual health decisions, with an operator override
+
+### Changed
+
+* Separated domain health and registration from inventory status
+  * Inventory now uses **Available**, **Reserved**, and **Unavailable**
+  * Expired registrations block checkout and are hidden by default in the Domain Library.
+* VirusTotal records tags such as `dga` for reference and uses malicious scanner verdicts and blocklisted vendor categories to identify burned domains
+  * It rechecks active burned domains and can restore rehabilitated domains after a clean report
+  * Missing or inconclusive reports preserve existing health status
+
+### Fixed
+
+* Users can no longer change the domain when editing a checkout through GraphQL
+
 ## [7.3.8] - 5 December 2026
 
 ### Changed
