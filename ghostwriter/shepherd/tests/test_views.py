@@ -994,6 +994,7 @@ class DomainUpdateViewTests(TestCase):
                     "whois_status": self.domain.whois_status_id,
                     "health_status": self.domain.health_status_id,
                     "description": "Reviewed inventory",
+                    "registrar_locked_initial": "0",
                 },
             )
 
@@ -1001,6 +1002,33 @@ class DomainUpdateViewTests(TestCase):
         self.domain.refresh_from_db()
         self.assertTrue(self.domain.registrar_locked)
         self.assertIn("Reviewed inventory", self.domain.description)
+
+    def test_domain_edit_can_clear_registrar_lock(self):
+        self.domain.registrar_locked = True
+        self.domain.save(update_fields=["registrar_locked"])
+
+        response = self.client_auth.get(self.uri)
+        soup = BeautifulSoup(response.content, "html.parser")
+        toggles = soup.select("#tab-pane-health .resource-toggle-grid-two .form-switch input")
+        self.assertEqual([toggle["name"] for toggle in toggles], ["registrar_locked", "virustotal_recovery"])
+        self.assertContains(response, 'name="registrar_locked_initial" value="1"')
+
+        response = self.client_auth.post(
+            self.uri,
+            {
+                "name": self.domain.name,
+                "creation": self.domain.creation.isoformat(),
+                "expiration": self.domain.expiration.isoformat(),
+                "domain_status": self.domain.domain_status_id,
+                "whois_status": self.domain.whois_status_id,
+                "health_status": self.domain.health_status_id,
+                "registrar_locked_initial": "1",
+            },
+        )
+
+        self.assertRedirects(response, self.domain.get_absolute_url())
+        self.domain.refresh_from_db()
+        self.assertFalse(self.domain.registrar_locked)
 
     def test_recovery_checkbox_defaults_to_automatic_for_virustotal_burn_and_can_be_cleared(self):
         burned = HealthStatusFactory(health_status="Burned")

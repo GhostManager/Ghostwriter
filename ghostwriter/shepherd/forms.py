@@ -166,6 +166,12 @@ class DomainForm(VirusTotalRecoveryForm):
     """
 
     extra_fields = ExtraFieldsField(Domain._meta.label)
+    registrar_locked = forms.BooleanField(
+        label="Registrar locked",
+        required=False,
+        help_text="Clear this after the registrar unlocks the domain. A later registrar sync can set it again.",
+    )
+    registrar_locked_initial = forms.CharField(required=False, widget=forms.HiddenInput)
     virustotal_recovery_present = forms.CharField(initial="1", required=False, widget=forms.HiddenInput)
 
     class Meta:
@@ -190,6 +196,12 @@ class DomainForm(VirusTotalRecoveryForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        if self.instance.pk:
+            self.initial["registrar_locked"] = self.instance.registrar_locked
+            self.initial["registrar_locked_initial"] = "1" if self.instance.registrar_locked else "0"
+        else:
+            del self.fields["registrar_locked"]
+            del self.fields["registrar_locked_initial"]
         for field in self.fields:
             self.fields[field].widget.attrs["autocomplete"] = "off"
         self.fields["name"].widget.attrs["placeholder"] = "ghostwriter.wiki"
@@ -267,7 +279,16 @@ class DomainForm(VirusTotalRecoveryForm):
                         css_class="row g-3",
                     ),
                     "burned_explanation",
-                    "virustotal_recovery",
+                    Div(
+                        *(
+                            [Div(SwitchToggle("registrar_locked"), css_class="resource-toggle-item")]
+                            if self.instance.pk
+                            else []
+                        ),
+                        Div(SwitchToggle("virustotal_recovery"), css_class="resource-toggle-item"),
+                        css_class="resource-toggle-grid resource-toggle-grid-two mb-3",
+                    ),
+                    *(["registrar_locked_initial"] if self.instance.pk else []),
                     "virustotal_recovery_present",
                     link_css_class="icon heartbeat-icon",
                     css_id="health",
@@ -353,6 +374,11 @@ class DomainForm(VirusTotalRecoveryForm):
             self.instance.expired = self.instance.expired_by_date()
         if commit and not self.instance._state.adding:
             self.instance.refresh_from_db(fields=["registrar_locked"], from_queryset=Domain.objects.select_for_update())
+            previous_lock = self.cleaned_data.get("registrar_locked_initial")
+            if previous_lock in {"0", "1"}:
+                locked = self.cleaned_data["registrar_locked"]
+                if locked != (previous_lock == "1"):
+                    self.instance.registrar_locked = locked
         domain = super().save(commit=commit)
         if commit and health_changed and allow_recovery:
             # The database defaults a new manual health decision to no recovery.

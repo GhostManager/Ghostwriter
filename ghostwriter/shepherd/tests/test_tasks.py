@@ -172,6 +172,12 @@ class DomainHealthTaskTests(TestCase):
         self.assertEqual(self.domain.health_status, self.healthy_status)
         self.assertFalse(self.domain.virustotal_recovery)
 
+        Domain.objects.filter(pk=self.domain.pk).update(registrar_locked=False)
+        self.assertEqual(fetch_namecheap_domains()["errors"], {})
+        self.domain.refresh_from_db()
+        self.assertTrue(self.domain.registrar_locked)
+        self.assertFalse(self.domain.can_checkout)
+
         self.record_virustotal_burn()
         self.assertEqual(fetch_namecheap_domains()["errors"], {})
         self.domain.refresh_from_db()

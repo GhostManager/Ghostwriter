@@ -168,6 +168,7 @@ update_permissions:
         - name
         - description
         - registrar
+        - registrar_locked
         - reset_dns
         - vt_permalink
         - whois_status_id
@@ -191,6 +192,7 @@ update_permissions:
         - name
         - description
         - registrar
+        - registrar_locked
         - reset_dns
         - vt_permalink
         - whois_status_id
