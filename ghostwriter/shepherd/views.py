@@ -241,13 +241,25 @@ class DomainRelease(RoleBasedAccessControlMixin, SingleObjectMixin, View):
 
     def post(self, *args, **kwargs):
         obj = self.get_object()
-        # Reset domain status to ``Available`` and commit the change
-        domain_instance = Domain.objects.get(pk=obj.domain.id)
-        domain_instance.domain_status = DomainStatus.objects.get(domain_status="Available")
-        domain_instance.save(update_fields=["domain_status"])
-        # Set the release date to now so historical record is accurate
-        obj.end_date = date.today()
-        obj.save()
+        with transaction.atomic():
+            domain_instance = Domain.objects.select_for_update().get(pk=obj.domain_id)
+            current = History.objects.filter(domain=domain_instance).order_by("-pk").first()
+            if (
+                current is None
+                or current.pk != obj.pk
+                or getattr(domain_instance.domain_status, "domain_status", None) != "Unavailable"
+            ):
+                return JsonResponse(
+                    {"result": "error", "message": "This is no longer the current checkout."}, status=409
+                )
+            if not current.has_started():
+                return JsonResponse(
+                    {"result": "error", "message": "Delete this checkout to cancel it before it starts."}, status=409
+                )
+            domain_instance.domain_status = DomainStatus.objects.get(domain_status="Available")
+            domain_instance.save(update_fields=["domain_status"])
+            current.end_date = date.today()
+            current.save(update_fields=["end_date"])
         data = {"result": "success", "message": "Domain successfully released."}
         logger.info(
             "Released %s %s by request of %s",
@@ -1097,6 +1109,7 @@ class HistoryCreate(RoleBasedAccessControlMixin, CreateView):
     @transaction.atomic
     def form_valid(self, form):
         domain = Domain.objects.select_for_update().get(pk=self.domain.pk)
+        self.domain = domain
         if not domain.can_checkout:
             form.add_error("domain", "This domain is unavailable for checkout.")
             return self.form_invalid(form)
@@ -1109,7 +1122,6 @@ class HistoryCreate(RoleBasedAccessControlMixin, CreateView):
         return super().form_valid(form)
 
     def get_success_url(self):
-        self.domain = domain
         messages.success(self.request, "Domain successfully checked-out.", extra_tags="alert-success")
         return "{}#infrastructure".format(reverse("rolodex:project_detail", kwargs={"pk": self.object.project.pk}))
 
@@ -1272,18 +1284,6 @@ class DomainUpdate(RoleBasedAccessControlMixin, UpdateView):
     model = Domain
     form_class = DomainForm
 
-    def get_success_url(self):
-        messages.success(self.request, "Domain successfully updated", extra_tags="alert-success")
-        return reverse("shepherd:domain_detail", kwargs={"pk": self.object.id})
-
-    def get_context_data(self, **kwargs):
-        ctx = super().get_context_data(**kwargs)
-        ctx["cancel_link"] = reverse("shepherd:domain_detail", kwargs={"pk": self.object.id})
-        return ctx
-
-
-class DomainDelete(RoleBasedAccessControlMixin, DeleteView):
-    """
     @transaction.atomic
     def form_valid(self, form):
         initial_revision = form.cleaned_data["review_revision_initial"]
@@ -1296,6 +1296,18 @@ class DomainDelete(RoleBasedAccessControlMixin, DeleteView):
                 return self.form_invalid(form)
         return super().form_valid(form)
 
+    def get_success_url(self):
+        messages.success(self.request, "Domain successfully updated", extra_tags="alert-success")
+        return reverse("shepherd:domain_detail", kwargs={"pk": self.object.id})
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        ctx["cancel_link"] = reverse("shepherd:domain_detail", kwargs={"pk": self.object.id})
+        return ctx
+
+
+class DomainDelete(RoleBasedAccessControlMixin, DeleteView):
+    """
     Delete an individual :model:`shepherd.Domain`.
 
     **Context**

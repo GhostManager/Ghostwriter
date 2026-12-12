@@ -50,11 +50,16 @@
                       <div class="table-row-actions">
                         <a class="table-row-action" title="Edit domain checkout" aria-label="Edit domain checkout"
                            href="{% url 'shepherd:history_update' entry.id %}"><i class="fas fa-pen" aria-hidden="true"></i></a>
+                        {% if entry.has_started %}
                         <button type="button" class="table-row-action table-row-action-danger js-release-asset"
                                 title="Release domain" aria-label="Release domain"
                                 release-asset-csrftoken="{{ csrf_token }}"
                                 release-asset-url="{% url 'shepherd:ajax_domain_release' entry.id %}"
                                 release-asset-id="{{ entry.id }}"><i class="fas fa-undo" aria-hidden="true"></i></button>
+                        {% else %}
+                        <a class="table-row-action table-row-action-danger" title="Cancel future domain checkout"
+                           aria-label="Cancel future domain checkout" href="{% url 'shepherd:history_delete' entry.id %}"><i class="fas fa-trash" aria-hidden="true"></i></a>
+                        {% endif %}
                       </div>
                     </td>
                   </tr>
@@ -164,8 +169,11 @@
             displayToastTop({type: data.result, string: data.message, title: 'Asset update'});
           }
         },
-        error: function () {
+        error: function (xhr) {
           $action.prop('disabled', false);
+          if (xhr.responseJSON?.message) {
+            displayToastTop({type: 'error', string: xhr.responseJSON.message, title: 'Asset update'});
+          }
         }
       });
     });
