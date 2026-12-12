@@ -43,7 +43,7 @@ class DomainReview:
 
     # API endpoints
     VIRUSTOTAL_BASE_API_URL = "https://www.virustotal.com/api/v3"
-    SCANNER_VERDICTS = {"harmless", "undetected", "suspicious", "malicious"}
+    CLEAN_SCANNER_VERDICTS = {"harmless", "undetected"}
 
     # Categories we don't want to see
     # These are lowercase to avoid inconsistencies with how each service might return the categories
@@ -205,21 +205,28 @@ class DomainReview:
                 if result.get("category") == "malicious"
             ]
             analysis_stats = report.get("last_analysis_stats") or {}
-            has_scanner_verdict = any(
-                (analysis_stats.get(verdict) or 0) > 0 for verdict in self.SCANNER_VERDICTS
-            ) or any(result.get("category") in self.SCANNER_VERDICTS for result in analysis_results.values())
+            has_clean_scanner_verdict = any(
+                (analysis_stats.get(verdict) or 0) > 0 for verdict in self.CLEAN_SCANNER_VERDICTS
+            ) or any(result.get("category") in self.CLEAN_SCANNER_VERDICTS for result in analysis_results.values())
             malicious_count = max(analysis_stats.get("malicious", 0), len(malicious_scans))
             if malicious_count:
                 explanation = f"{malicious_count} VirusTotal scanner(s) flagged the domain as malicious."
                 burned_explanations.append("\n".join([explanation, *malicious_scans]))
                 logger.warning("%s VirusTotal scanner(s) flagged %s as malicious", malicious_count, domain.name)
 
+            suspicious_scans = [
+                scanner for scanner, result in analysis_results.items() if result.get("category") == "suspicious"
+            ]
+            suspicious_count = max(analysis_stats.get("suspicious") or 0, len(suspicious_scans))
+            if suspicious_count:
+                burned_explanations.append(f"{suspicious_count} VirusTotal scanner(s) flagged the domain as suspicious.")
+
             lab_results[domain.id] = {
                 "domain": domain,
                 "vt_results": report,
                 "burned_explanation": burned_explanations,
-                "scanners": malicious_scans,
-                "has_scanner_verdict": has_scanner_verdict,
+                "scanners": malicious_scans + suspicious_scans,
+                "has_clean_scanner_verdict": has_clean_scanner_verdict,
             }
             sleep(self.sleep_time)
         return lab_results

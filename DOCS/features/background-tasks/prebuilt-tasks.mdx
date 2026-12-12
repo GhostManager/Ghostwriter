@@ -47,7 +47,7 @@ The `ghostwriter.shepherd.tasks.fetch_namecheap_domains` task uses the Namecheap
 
 If a Namecheap-registered domain in the Ghostwriter library is not found in the fresh list of domains, the task will mark that domain as expired.
 
-A lock reported by Namecheap appears as Locked in the domain library and blocks new checkouts. The sync leaves domain health, inventory status, and the VirusTotal recovery preference intact. Once a sync confirms the lock was released, the domain can be checked out if it is Available and unexpired. A clean VirusTotal check can restore an eligible domain to Healthy while a registrar lock still blocks checkout.
+A lock reported by Namecheap appears as Locked in the domain library and blocks new checkouts. The sync leaves domain health, inventory status, and the VirusTotal recovery preference intact. After the registrar unlocks the domain, the next sync clears the lock in Ghostwriter. To use the domain sooner, clear **Registrar locked** in **Edit Domain** or set `registrar_locked` to `false` through GraphQL. This changes the record in Ghostwriter. If a later sync still reports a lock, Ghostwriter blocks checkout again. A clean VirusTotal check can restore an eligible domain to Healthy while a registrar lock still blocks checkout.
 
 ## Cloud Monitoring
 

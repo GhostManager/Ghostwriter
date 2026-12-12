@@ -129,7 +129,7 @@ class ActivityType(models.Model):
 class DomainQuerySet(models.QuerySet):
     @staticmethod
     def expiration_filter():
-        return Q(expired=True) | Q(expiration__lt=date.today(), auto_renew=False)
+        return Q(expired=True) | Q(expiration__lt=date.today())
 
     def expired(self):
         return self.filter(self.expiration_filter())
@@ -178,6 +178,8 @@ class Domain(models.Model):
         blank=True,
         null=True,
     )
+    # Distinguish reviews completed on the same day without changing the public date field.
+    virustotal_review_revision = models.PositiveBigIntegerField(default=0, db_default=0, editable=False)
     vt_permalink = models.CharField(
         "VirusTotal Permalink",
         max_length=255,
@@ -319,7 +321,11 @@ class Domain(models.Model):
         return self.expired or self.expired_by_date()
 
     def expired_by_date(self):
-        return not self.auto_renew and self.expiration < date.today()
+        return self.expiration < date.today()
+
+    def should_mark_expired(self):
+        """Persist date-based expiration for domains outside the auto-renewal task's renewal path."""
+        return not self.auto_renew and self.expired_by_date()
 
     @property
     def can_checkout(self):
@@ -329,26 +335,24 @@ class Domain(models.Model):
             and getattr(self.domain_status, "domain_status", None) == "Available"
         )
 
+    def has_current_checkout(self):
+        return (
+            getattr(self.domain_status, "domain_status", None) == "Unavailable"
+            and self.history_set.filter(end_date__gte=date.today()).exists()
+        )
+
     def is_expiring_soon(self):
         """
         Check if the domain's expiration DateField value is in the near future.
         """
-        expiring_soon = False
-        delta = date.today() + datetime.timedelta(days=30)
-        if self.expiration <= delta:
-            if not self.auto_renew:
-                expiring_soon = True
-        return expiring_soon
+        return not self.auto_renew and self.may_expire_soon()
 
     def may_expire_soon(self):
         """
         Check if the domain's expiration DateField value is in the near future, ignoring `auto_renew` status.
         """
-        expiring_soon = False
         delta = date.today() + datetime.timedelta(days=30)
-        if self.expiration <= delta:
-            expiring_soon = True
-        return expiring_soon
+        return not self.is_expired() and self.expiration <= delta
 
     def __str__(self):
         return f"{self.name} ({self.health_status})"
@@ -412,6 +416,9 @@ class History(models.Model):
 
     def __str__(self):
         return f"{self.project} : {self.domain.name}"
+
+    def has_started(self):
+        return self.start_date <= date.today()
 
     def will_be_released(self):
         """

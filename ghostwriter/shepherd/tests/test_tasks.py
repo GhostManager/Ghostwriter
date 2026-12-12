@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 # Django Imports
 from django.apps import apps
-from django.db import connection
+from django.db import IntegrityError, connection, transaction
 from django.db.migrations.executor import MigrationExecutor
 from django.test import TestCase, TransactionTestCase
 
@@ -269,7 +269,7 @@ class DomainHealthTaskTests(TestCase):
             self.assertEqual(self.domain.burned_explanation, LEGACY_DGA_REASON)
 
     @patch("ghostwriter.modules.review.DomainReview.session.get")
-    def test_timeout_only_report_leaves_burn_until_a_scanner_returns_a_verdict(self, mock_get):
+    def test_inconclusive_reports_leave_burn_until_a_scanner_returns_a_clean_verdict(self, mock_get):
         self.record_virustotal_burn()
         reports = (
             {"last_analysis_stats": {"malicious": 0, "timeout": 2}},
@@ -296,6 +296,22 @@ class DomainHealthTaskTests(TestCase):
         self.domain.refresh_from_db()
         self.assertEqual(result["change"], "restored to healthy")
         self.assertEqual(self.domain.health_status, self.healthy_status)
+
+    @patch("ghostwriter.modules.review.DomainReview.session.get")
+    def test_suspicious_verdict_burns_and_prevents_recovery_even_with_clean_verdict(self, mock_get):
+        reports = (
+            {"last_analysis_stats": {"suspicious": 5}},
+            {
+                "last_analysis_results": {"Scanner": {"category": "suspicious"}},
+                "last_analysis_stats": {"undetected": 1},
+            },
+        )
+        for report, expected in zip(reports, ("burned", "burn reason updated")):
+            mock_get.return_value = Mock(ok=True, json=Mock(return_value={"data": {"attributes": report}}))
+            self.assertEqual(check_domains(self.domain.pk)[self.domain.pk]["change"], expected)
+            self.domain.refresh_from_db()
+            self.assertTrue(self.domain.burned_by_virustotal)
+            self.assertIn("flagged the domain as suspicious", self.domain.burned_explanation)
 
     @patch("ghostwriter.modules.review.DomainReview.session.get")
     def test_individual_refresh_skips_expired_registration_with_future_expiration(self, mock_get):
@@ -328,6 +344,42 @@ class DomainHealthTaskTests(TestCase):
         self.assertEqual(results[renewing.pk]["change"], "auto-renewed")
         self.assertEqual(renewing.domain_status, reserved)
         self.assertFalse(renewing.is_expired())
+
+    def test_graphql_inventory_update_requires_checkout_release(self):
+        available = self.domain.domain_status
+        unavailable = DomainStatusFactory(domain_status="Unavailable")
+        domain = Domain.objects.filter(pk=self.domain.pk)
+        domain.update(domain_status=unavailable)
+        HistoryFactory(domain=self.domain, end_date=date.today() + timedelta(days=1))
+
+        with self.assertRaisesMessage(IntegrityError, "Release the current checkout"), transaction.atomic():
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT set_config('hasura.user', %s, true)", ['{"x-hasura-role":"user"}'])
+            domain.update(domain_status=available)
+
+        self.domain.refresh_from_db()
+        self.assertEqual(self.domain.domain_status, unavailable)
+        self.assertEqual(domain.update(domain_status=available), 1)
+
+    def test_expiration_task_does_not_overwrite_a_concurrent_date_change(self):
+        overdue = date.today() - timedelta(days=1)
+        renewed = date.today() + timedelta(days=90)
+        filter_domains = Domain.objects.filter
+
+        def renew_before_update(**kwargs):
+            if kwargs.get("pk") == self.domain.pk:
+                filter_domains(pk=self.domain.pk).update(expiration=renewed)
+            return filter_domains(**kwargs)
+
+        for auto_renew in (False, True):
+            with self.subTest(auto_renew=auto_renew):
+                filter_domains(pk=self.domain.pk).update(expiration=overdue, auto_renew=auto_renew)
+                with patch.object(Domain.objects, "filter", side_effect=renew_before_update):
+                    result = check_expiration()["updates"][self.domain.pk]
+                self.domain.refresh_from_db()
+                self.assertEqual(result["change"], "domain changed during expiration check")
+                self.assertEqual(self.domain.expiration, renewed)
+                self.assertFalse(self.domain.expired)
 
     def test_status_migration_preserves_health_and_current_checkouts(self):
         migration = import_module("ghostwriter.shepherd.migrations.0056_separate_domain_inventory_from_health")
@@ -368,6 +420,53 @@ class DomainHealthTaskTests(TestCase):
         self.assertEqual(results[self.domain.pk]["change"], "domain changed during recheck")
         self.assertEqual(self.domain.health_status, self.burned_status)
         self.assertEqual(self.domain.burned_explanation, reason)
+
+    @patch("ghostwriter.modules.review.DomainReview.session.get")
+    def test_older_clean_recheck_cannot_overwrite_newer_unchanged_burn(self, mock_get):
+        reason = "Vendor has assigned the domain an undesirable category: Phishing."
+        self.record_virustotal_burn(reason)
+        categories = {"Vendor": "Phishing"}
+        Domain.objects.filter(pk=self.domain.pk).update(categorization=categories, last_health_check=date.today())
+        newer = Mock(ok=True, json=Mock(return_value={"data": {"attributes": {"categories": categories}}}))
+        older = Mock(
+            ok=True, json=Mock(return_value={"data": {"attributes": {"last_analysis_stats": {"harmless": 8}}}})
+        )
+
+        def complete_newer_recheck(*args, **kwargs):
+            mock_get.side_effect = None
+            mock_get.return_value = newer
+            self.assertEqual(check_domains(self.domain.pk)[self.domain.pk]["change"], "no action")
+            return older
+
+        mock_get.side_effect = complete_newer_recheck
+        result = check_domains(self.domain.pk)[self.domain.pk]
+
+        self.domain.refresh_from_db()
+        self.assertEqual(result["change"], "domain changed during recheck")
+        self.assertTrue(self.domain.burned_by_virustotal)
+        self.assertEqual(self.domain.burned_explanation, reason)
+        self.assertEqual(self.domain.categorization, categories)
+
+    @patch("ghostwriter.modules.review.DomainReview.session.get")
+    def test_conflicting_burn_finding_gets_one_fresh_recheck(self, mock_get):
+        self.record_virustotal_burn()
+        clean = Mock(
+            ok=True, json=Mock(return_value={"data": {"attributes": {"last_analysis_stats": {"harmless": 8}}}})
+        )
+        findings = Mock(
+            ok=True, json=Mock(return_value={"data": {"attributes": {"categories": {"Vendor": "Phishing"}}}})
+        )
+
+        def complete_clean_recheck(*args, **kwargs):
+            mock_get.side_effect = [clean, findings]
+            self.assertEqual(check_domains(self.domain.pk)[self.domain.pk]["change"], "restored to healthy")
+            return findings
+
+        mock_get.side_effect = complete_clean_recheck
+        self.assertEqual(check_domains(self.domain.pk)[self.domain.pk]["change"], "burned")
+        self.domain.refresh_from_db()
+        self.assertTrue(self.domain.burned_by_virustotal)
+        self.assertEqual(mock_get.call_count, 3)
 
     def test_migration_recognizes_older_automatic_burns_and_preserves_manual_or_mixed_reasons(self):
         migration = import_module("ghostwriter.shepherd.migrations.0055_virustotal_burn_tracking")
@@ -423,7 +522,7 @@ class DomainHealthTaskTests(TestCase):
                         "attributes": {
                             "tags": tags,
                             "categories": categories,
-                            "last_analysis_stats": {"malicious": 0, "suspicious": 1},
+                            "last_analysis_stats": {"malicious": 0, "undetected": 1},
                             "total_votes": {"malicious": 1, "harmless": 0},
                             "reputation": -1,
                         }
@@ -610,8 +709,9 @@ class VirusTotalRecoveryMigrationTests(TransactionTestCase):
     def test_migration_initializes_recovery_from_burn_attribution(self):
         previous = [("shepherd", "0056_separate_domain_inventory_from_health")]
         current = [("shepherd", "0057_virustotal_recovery_flag")]
-        self.addCleanup(lambda: MigrationExecutor(connection).migrate(current))
         executor = MigrationExecutor(connection)
+        latest = executor.loader.graph.leaf_nodes("shepherd")
+        self.addCleanup(lambda: MigrationExecutor(connection).migrate(latest))
         executor.migrate(previous)
         old_apps = executor.loader.project_state(previous).apps
         old_domain = old_apps.get_model("shepherd", "Domain")

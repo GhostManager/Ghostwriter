@@ -601,6 +601,11 @@ class HasuraCheckoutView(JwtRequiredMixin, HasuraActionView):
                     ),
                     status=400,
                 )
+            if self.status_model == DomainStatus and self.end_date.date() < date.today():
+                return JsonResponse(
+                    utils.generate_hasura_error_payload("A new domain checkout cannot end in the past.", "InvalidDates"),
+                    status=400,
+                )
             # Set the optional inputs (keys will not always exist)
             if "description" in self.input:
                 self.description = self.input["description"]
@@ -2049,7 +2054,7 @@ class GraphqlDomainUpdateEvent(HasuraEventView):
         fields = ["name"]
         old = self.old_data or {}
         if not old or any(old.get(field) != self.new_data.get(field) for field in ("expiration", "auto_renew")):
-            instance.expired = instance.expired_by_date()
+            instance.expired = instance.should_mark_expired()
             fields.append("expired")
         instance.save(update_fields=fields)
         return JsonResponse(self.data, status=self.status)

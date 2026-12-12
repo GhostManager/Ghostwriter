@@ -198,7 +198,7 @@
 
         <div class="detail-layout">
           <section class="detail-panel" aria-labelledby="domain-health-heading">
-            <p class="detail-prose">An undesirable category or a malicious scanner verdict can mark a domain as burned.</p>
+            <p class="detail-prose">An undesirable category or a malicious or suspicious scanner verdict can mark a domain as burned.</p>
             <dl class="detail-grid mt-3">
               <div class="detail-field"><dt>{% if domain.is_expired %}Registration{% else %}Inventory status{% endif %}</dt><dd>{% include "snippets/domain_inventory_badge.html" %}</dd></div>
               <div class="detail-field"><dt>Health status</dt><dd><span class="library-tag {% if domain.health_status.health_status == 'Healthy' %}library-tag-success{% elif domain.health_status.health_status == 'Burned' %}library-tag-danger{% else %}library-tag-warning{% endif %}">{{ domain.health_status }}</span></dd></div>
@@ -280,7 +280,7 @@
                       <tr><td class="align-middle text-start" data-label="Categorizer">{{ source }}</td><td class="align-middle text-start" data-label="Category">{{ cat|category_value|bleach|title }}</td></tr>
                     {% endfor %}
                   {% else %}
-                    <tr><td class="align-middle text-start" data-label="Categorizer">No results</td><td class="align-middle text-start" data-label="Category">Refresh categorization to poll VirusTotal</td></tr>
+                    <tr><td class="align-middle text-start" data-label="Categorizer">No results</td><td class="align-middle text-start" data-label="Category">{% if not domain.is_expired and vt_config.enable %}Refresh categorization to poll VirusTotal{% else %}No categorization recorded{% endif %}</td></tr>
                   {% endif %}
                 </tbody>
               </table>

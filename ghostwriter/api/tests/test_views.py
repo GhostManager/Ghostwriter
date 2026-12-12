@@ -1576,7 +1576,8 @@ class HasuraCheckoutTests(TestCase):
         cls.unavailable_domain = DomainFactory(domain_status=cls.domain_unavailable)
         cls.expired_domain = DomainFactory(
             expiration=timezone.now() - timedelta(days=1),
-            auto_renew=False,
+            auto_renew=True,
+            expired=False,
             domain_status=cls.domain_available,
         )
 
@@ -1770,6 +1771,30 @@ class HasuraCheckoutTests(TestCase):
             },
         }
         self.assertJSONEqual(force_str(response.content), result)
+
+    def test_graphql_domain_checkout_cannot_end_in_the_past(self):
+        _, token = generate_user_jwt(self.user)
+        response = self.client.post(
+            self.domain_uri,
+            data=self.generate_domain_data(
+                self.project.pk,
+                self.domain.pk,
+                self.activity.pk,
+                start_date=date.today() - timedelta(days=2),
+                end_date=date.today() - timedelta(days=1),
+            ),
+            content_type="application/json",
+            HTTP_HASURA_ACTION_SECRET=ACTION_SECRET,
+            HTTP_AUTHORIZATION=f"Bearer {token}",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertJSONEqual(force_str(response.content), {
+            "message": "A new domain checkout cannot end in the past.",
+            "extensions": {"code": "InvalidDates"},
+        })
+        self.domain.refresh_from_db()
+        self.assertEqual(self.domain.domain_status, self.domain_available)
+        self.assertFalse(self.domain.history_set.exists())
 
     def test_graphql_checkout_invalid_object(self):
         _, token = generate_user_jwt(self.user)

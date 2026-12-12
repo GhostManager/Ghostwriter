@@ -3,7 +3,7 @@ title: "Configuring VirusTotal"
 description: "Enabling the VirusTotal API"
 ---
 
-Ghostwriter uses VirusTotal to check the reputation of domains in your library. A malicious scanner verdict or a vendor category on Ghostwriter's blocklist can mark a domain **Burned** with an explanation. Ghostwriter records tags such as `dga` for operators to reference during review.
+Ghostwriter uses VirusTotal to check the reputation of domains in your library. A malicious or suspicious scanner verdict or a vendor category on Ghostwriter's blocklist can mark a domain **Burned** with an explanation. Ghostwriter records tags such as `dga` for operators to reference during review.
 
 The [domain monitoring guide](/features/infrastructure-management/domains-management/monitoring-domains) describes the categories and how automatic recovery works. The implementation uses `DomainReview.blocklist` in `ghostwriter/modules/review.py`.
 

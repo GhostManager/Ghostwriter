@@ -347,6 +347,10 @@ def check_domains(domain_id=None):
     ``domain_id``
         Individual domain's primary key to update only that domain (Default: None)
     """
+    return _check_domains(domain_id, retry_review_conflicts=True)
+
+
+def _check_domains(domain_id, *, retry_review_conflicts):
     domain_updates = {"errors": {}}
 
     # Fetch Slack configuration information
@@ -384,6 +388,7 @@ def check_domains(domain_id=None):
                 "categorization": categorization,
                 "virustotal_tags": report.get("tags") or [],
                 "last_health_check": datetime.now(),
+                "virustotal_review_revision": domain.virustotal_review_revision + 1,
             }
             change = "categories updated" if categorization != domain.categorization else "no action"
             health_burned = getattr(domain.health_status, "health_status", None) == "Burned"
@@ -400,7 +405,7 @@ def check_domains(domain_id=None):
                 elif explanation != domain.burned_explanation:
                     change = "burn reason updated"
             elif not findings and domain.can_recover_with_virustotal:
-                if review["has_scanner_verdict"]:
+                if review["has_clean_scanner_verdict"]:
                     fields["health_status"] = HealthStatus.objects.get(health_status="Healthy")
                     fields["virustotal_burned"] = False
                     if virustotal_burned:
@@ -409,7 +414,7 @@ def check_domains(domain_id=None):
                 else:
                     change = "recheck inconclusive"
 
-            # An intervening manual decision, expiration, or rename takes precedence.
+            # A completed review or intervening domain change invalidates this result.
             updated = Domain.objects.filter(
                 pk=pk,
                 name=domain.name,
@@ -421,9 +426,16 @@ def check_domains(domain_id=None):
                 burned_explanation=domain.burned_explanation,
                 virustotal_burned=domain.virustotal_burned,
                 virustotal_recovery=domain.virustotal_recovery,
+                virustotal_review_revision=domain.virustotal_review_revision,
             ).update(**fields)
             if not updated:
                 result["change"] = "domain changed during recheck"
+                if findings and retry_review_conflicts and domains.filter(
+                    pk=pk, name=domain.name, virustotal_review_revision__gt=domain.virustotal_review_revision
+                ).exists():
+                    retry = _check_domains(pk, retry_review_conflicts=False)
+                    domain_updates.update({key: value for key, value in retry.items() if key != "errors"})
+                    domain_updates["errors"].update(retry["errors"])
                 continue
 
             if change == "burned" and slack.enabled:
@@ -1067,19 +1079,21 @@ def check_expiration():
     domain_queryset = Domain.objects.filter(expired=False)
     for domain in domain_queryset:
         logger.info("Checking expiration status of %s", domain)
-        domain_changes["updates"][domain.id] = {}
-        domain_changes["updates"][domain.id]["change"] = "no change"
+        result = domain_changes["updates"][domain.id] = {"change": "no change"}
         if domain.expiration <= date.today() and domain.auto_renew:
-            domain_changes["updates"][domain.id]["domain"] = domain.name
-            logger.info("Adding one year to %s's expiration date", domain.name)
-            domain_changes["updates"][domain.id]["change"] = "auto-renewed"
-            domain.expiration = domain.expiration + timedelta(days=365)
-            domain.save(update_fields=["expiration"])
+            fields = {"expiration": domain.expiration + timedelta(days=365)}
+            change = "auto-renewed"
         elif domain.expired_by_date():
-            logger.info("Expiring domain %s due to expiration date %s", domain.name, domain.expiration)
-            domain_changes["updates"][domain.id].update(domain=domain.name, change="expired")
-            domain.expired = True
-            domain.save(update_fields=["expired"])
+            fields = {"expired": True}
+            change = "expired"
+        else:
+            continue
+
+        updated = Domain.objects.filter(
+            pk=domain.pk, expiration=domain.expiration, auto_renew=domain.auto_renew, expired=False
+        ).update(**fields)
+        result.update(domain=domain.name, change=change if updated else "domain changed during expiration check")
+        logger.info("Domain %s expiration check: %s", domain.name, result["change"])
 
     logger.info("Domain expiration update completed at %s", datetime.now())
     return domain_changes

@@ -1,5 +1,8 @@
 """This contains all the forms used by the Shepherd application."""
 
+# Standard Libraries
+from datetime import date
+
 # Django Imports
 from django import forms
 from django.core.exceptions import ValidationError
@@ -133,6 +136,8 @@ class CheckoutForm(forms.ModelForm):
         # Check if end_date comes before the start_date
         if end_date < start_date:
             raise ValidationError(_("The provided end date comes before the start date."), code="invalid")
+        if self.instance.pk is None and end_date < date.today():
+            raise ValidationError(_("A new domain checkout cannot end in the past."), code="invalid")
         return end_date
 
     def clean_domain(self):
@@ -172,6 +177,8 @@ class DomainForm(VirusTotalRecoveryForm):
         help_text="Clear this after the registrar unlocks the domain. A later registrar sync can set it again.",
     )
     registrar_locked_initial = forms.CharField(required=False, widget=forms.HiddenInput)
+    domain_status_initial = forms.IntegerField(required=False, widget=forms.HiddenInput)
+    review_revision_initial = forms.IntegerField(required=False, widget=forms.HiddenInput)
     virustotal_recovery_present = forms.CharField(initial="1", required=False, widget=forms.HiddenInput)
 
     class Meta:
@@ -181,6 +188,7 @@ class DomainForm(VirusTotalRecoveryForm):
             "categorization",
             "dns",
             "expired",
+            "last_health_check",
         )
         widgets = {
             "creation": forms.DateInput(
@@ -197,6 +205,11 @@ class DomainForm(VirusTotalRecoveryForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         if self.instance.pk:
+            self.initial["domain_status_initial"] = self.instance.domain_status_id
+            if self.instance.has_current_checkout():
+                self.fields["domain_status"].disabled = True
+                self.fields["domain_status"].help_text = "Release the current checkout before changing inventory status."
+            self.initial["review_revision_initial"] = self.instance.virustotal_review_revision
             self.initial["registrar_locked"] = self.instance.registrar_locked
             self.initial["registrar_locked_initial"] = "1" if self.instance.registrar_locked else "0"
         else:
@@ -249,6 +262,7 @@ class DomainForm(VirusTotalRecoveryForm):
                         Column("tags", css_class="col-md-6 mb-0"),
                         css_class="row g-3",
                     ),
+                    *(["domain_status_initial"] if self.instance.pk else []),
                     Row(
                         Column("creation", css_class="col-md-6 mb-0"),
                         Column("expiration", css_class="col-md-6 mb-0"),
@@ -288,7 +302,7 @@ class DomainForm(VirusTotalRecoveryForm):
                         Div(SwitchToggle("virustotal_recovery"), css_class="resource-toggle-item"),
                         css_class="resource-toggle-grid resource-toggle-grid-two mb-3",
                     ),
-                    *(["registrar_locked_initial"] if self.instance.pk else []),
+                    *(["registrar_locked_initial", "review_revision_initial"] if self.instance.pk else []),
                     "virustotal_recovery_present",
                     link_css_class="icon heartbeat-icon",
                     css_id="health",
@@ -371,9 +385,29 @@ class DomainForm(VirusTotalRecoveryForm):
         allow_recovery = self.instance.virustotal_recovery
         health_changed = "health_status" in self.changed_data
         if not self.instance.pk or {"expiration", "auto_renew"}.intersection(self.changed_data):
-            self.instance.expired = self.instance.expired_by_date()
+            self.instance.expired = self.instance.should_mark_expired()
         if commit and not self.instance._state.adding:
-            self.instance.refresh_from_db(fields=["registrar_locked"], from_queryset=Domain.objects.select_for_update())
+            requested_status = self.instance.domain_status_id
+            status_changed = (
+                self.add_prefix("domain_status_initial") not in self.data
+                or requested_status != self.cleaned_data["domain_status_initial"]
+            )
+            self.instance.refresh_from_db(
+                fields=[
+                    "domain_status",
+                    "registrar_locked",
+                    "virustotal_review_revision",
+                    "last_health_check",
+                    "last_used_by",
+                ],
+                from_queryset=Domain.objects.select_for_update(),
+            )
+            if (
+                status_changed
+                and requested_status != self.instance.domain_status_id
+                and not self.instance.has_current_checkout()
+            ):
+                self.instance.domain_status_id = requested_status
             previous_lock = self.cleaned_data.get("registrar_locked_initial")
             if previous_lock in {"0", "1"}:
                 locked = self.cleaned_data["registrar_locked"]

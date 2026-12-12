@@ -14,13 +14,13 @@ Health is tracked separately as **Healthy**, **Questionable**, or **Burned**. Us
 Domain categories are pulled from VirusTotal, which pulls categorization information from multiple sources. See the VirusTotal configuration for more information.
 
 The domain's health panel shows tags reported by VirusTotal, such as `dga`, for reference.
-An undesirable vendor category or a malicious scanner verdict marks the domain as **Burned**
+An undesirable vendor category or a malicious or suspicious scanner verdict marks the domain as **Burned**
 when the integration makes the health decision. Tags, registration age, and community votes
 are informational.
 
 Scheduled health checks and individual refreshes revisit all active domains.
 When recovery is enabled, a report with a completed scanner verdict and no current
-burn finding restores health to **Healthy**. A current malicious verdict or blocklisted category
+burn finding restores health to **Healthy**. A current malicious or suspicious verdict or blocklisted category
 updates the burn reason. Slack burn alerts are sent when a check newly marks a domain
 **Burned**. A missing or inconclusive report, including one with only scanner timeouts,
 leaves the domain eligible for a later recheck. The Health tab shows the burn source and whether

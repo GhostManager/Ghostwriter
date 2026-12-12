@@ -1109,6 +1109,7 @@ class HistoryCreate(RoleBasedAccessControlMixin, CreateView):
         return super().form_valid(form)
 
     def get_success_url(self):
+        self.domain = domain
         messages.success(self.request, "Domain successfully checked-out.", extra_tags="alert-success")
         return "{}#infrastructure".format(reverse("rolodex:project_detail", kwargs={"pk": self.object.project.pk}))
 
@@ -1283,6 +1284,18 @@ class DomainUpdate(RoleBasedAccessControlMixin, UpdateView):
 
 class DomainDelete(RoleBasedAccessControlMixin, DeleteView):
     """
+    @transaction.atomic
+    def form_valid(self, form):
+        initial_revision = form.cleaned_data["review_revision_initial"]
+        if initial_revision is not None:
+            current_revision = Domain.objects.select_for_update().values_list("virustotal_review_revision", flat=True).get(
+                pk=self.object.pk
+            )
+            if current_revision != initial_revision:
+                form.add_error(None, "VirusTotal reviewed this domain while you were editing it. Reload before saving.")
+                return self.form_invalid(form)
+        return super().form_valid(form)
+
     Delete an individual :model:`shepherd.Domain`.
 
     **Context**
