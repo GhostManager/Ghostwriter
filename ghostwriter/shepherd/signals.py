@@ -41,7 +41,7 @@ def release_domain_on_delete(sender, instance, **kwargs):
         available_status = DomainStatus.objects.get(domain_status="Available")
         domain = Domain.objects.get(pk=instance.domain.pk)
         domain.domain_status = available_status
-        domain.save()
+        domain.save(update_fields=["domain_status"])
 
 
 @receiver(pre_delete, sender=ServerHistory)

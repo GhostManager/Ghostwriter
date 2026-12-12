@@ -4897,30 +4897,6 @@ a.report-item-title {
   width: auto;
 }
 
-.infrastructure-status-note {
-  max-width: 75ch;
-}
-
-.infrastructure-status-note-warning {
-  color: color-mix(in srgb, var(--gw-signal-amber) 82%, var(--gw-text-strong));
-  background: color-mix(in srgb, var(--gw-signal-amber) 9%, var(--gw-surface-muted));
-  border-color: color-mix(in srgb, var(--gw-signal-amber) 40%, var(--gw-border));
-}
-
-.infrastructure-status-note-warning > i {
-  color: var(--gw-signal-amber);
-}
-
-.infrastructure-status-note-danger {
-  color: color-mix(in srgb, var(--gw-accent-coral) 78%, var(--gw-text-strong));
-  background: color-mix(in srgb, var(--gw-accent-coral) 9%, var(--gw-surface-muted));
-  border-color: color-mix(in srgb, var(--gw-accent-coral) 40%, var(--gw-border));
-}
-
-.infrastructure-status-note-danger > i {
-  color: var(--gw-accent-coral);
-}
-
 .active-assets-intro {
   max-width: 62ch;
   margin: 0;
@@ -11394,6 +11370,27 @@ a.report-item-title {
 
 .context-note strong {
   color: var(--gw-text-strong);
+}
+
+.infrastructure-status-note {
+  padding-block: 0.625rem;
+  overflow-wrap: anywhere;
+  color: var(--gw-text-muted);
+  background: var(--gw-surface);
+  border-color: var(--gw-border);
+  border-inline-start: 3px solid var(--infrastructure-status-accent, var(--gw-information-slate));
+}
+
+.infrastructure-status-note > i {
+  color: var(--infrastructure-status-accent, var(--gw-information-slate));
+}
+
+.infrastructure-status-note-warning {
+  --infrastructure-status-accent: var(--gw-text-warning);
+}
+
+.infrastructure-status-note-danger {
+  --infrastructure-status-accent: var(--gw-text-danger);
 }
 
 .missing-value {

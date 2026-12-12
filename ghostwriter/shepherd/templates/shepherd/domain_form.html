@@ -34,3 +34,21 @@
         {% crispy form form.helper %}
     </div>
 {% endblock %}
+
+{% block morescripts %}
+    <script>
+        (() => {
+            const health = document.getElementById('id_health_status');
+            const recovery = document.getElementById('id_virustotal_recovery');
+            if (!health || !recovery) return;
+
+            const initialHealth = health.value;
+            const initialRecovery = recovery.checked;
+            let recoveryEdited = false;
+            recovery.addEventListener('change', () => { recoveryEdited = true; });
+            health.addEventListener('change', () => {
+                if (!recoveryEdited) recovery.checked = health.value === initialHealth && initialRecovery;
+            });
+        })();
+    </script>
+{% endblock %}

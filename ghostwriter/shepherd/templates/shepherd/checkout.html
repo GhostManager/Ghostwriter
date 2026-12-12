@@ -25,9 +25,16 @@
     </script>
   {% endif %}
 
-  <div class="resource-form-shell">
-    {% crispy form form.helper %}
-  </div>
+  {% if domain.is_expired and not object.pk %}
+    <div class="context-note infrastructure-status-note infrastructure-status-note-danger" role="alert">
+      <i class="fas fa-calendar-times" aria-hidden="true"></i>
+      <div><strong>Domain expired.</strong> Checkout is unavailable. <a href="{{ cancel_link }}">Return to domain details</a>.</div>
+    </div>
+  {% else %}
+    <div class="resource-form-shell">
+      {% crispy form form.helper %}
+    </div>
+  {% endif %}
 {% endblock %}
 
 {% block morescripts %}
@@ -46,9 +53,7 @@
         delay: 0
       });
     </script>
-  {% endif %}
-
-  {% if not domain.is_expiring_soon and domain.may_expire_soon %}
+  {% elif domain.may_expire_soon %}
     <script>
       displayToastTop({
         type: 'warning',

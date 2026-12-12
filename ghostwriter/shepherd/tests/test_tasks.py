@@ -1,39 +1,624 @@
 """Tests for Shepherd background tasks."""
 
 # Standard Libraries
+from datetime import date, timedelta
+from importlib import import_module
 from unittest.mock import Mock, patch
 
 # Django Imports
-from django.test import TestCase
+from django.apps import apps
+from django.db import IntegrityError, connection, transaction
+from django.db.migrations.executor import MigrationExecutor
+from django.test import TestCase, TransactionTestCase
 
 # Ghostwriter Libraries
 from ghostwriter.factories import (
     DomainFactory,
     DomainStatusFactory,
     HealthStatusFactory,
+    HistoryFactory,
+    NamecheapConfigurationFactory,
+    ProjectFactory,
     SlackConfigurationFactory,
     VirusTotalConfigurationFactory,
 )
 from ghostwriter.modules.review import DomainReview, VirusTotalRequestError
-from ghostwriter.shepherd.tasks import check_domains
+from ghostwriter.shepherd.models import Domain
+from ghostwriter.shepherd.tasks import check_domains, check_expiration, fetch_namecheap_domains
+
+LEGACY_DGA_REASON = "Domain is tagged with `DGA` for domain generation algorithm, and likely flagged for malware."
 
 
 class DomainHealthTaskTests(TestCase):
     """Regression tests for VirusTotal-backed health updates."""
 
     def setUp(self):
-        DomainStatusFactory(domain_status="Expired")
-        healthy_status = HealthStatusFactory(health_status="Healthy")
-        HealthStatusFactory(health_status="Burned")
+        self.healthy_status = HealthStatusFactory(health_status="Healthy")
+        self.burned_status = HealthStatusFactory(health_status="Burned")
         domain_status = DomainStatusFactory(domain_status="Available")
         self.domain = DomainFactory(
             name="app.example.com",
             domain_status=domain_status,
-            health_status=healthy_status,
+            health_status=self.healthy_status,
             categorization={"Existing source": "Existing category"},
+            burned_explanation="",
         )
         VirusTotalConfigurationFactory(enable=True, sleep_time=0)
         SlackConfigurationFactory(enable=False)
+
+    def record_virustotal_burn(self, reason=LEGACY_DGA_REASON):
+        self.domain.health_status = self.burned_status
+        self.domain.burned_explanation = reason
+        self.domain.virustotal_burned = True
+        self.domain.virustotal_recovery = True
+        self.domain.save(update_fields=["health_status", "burned_explanation", "virustotal_burned", "virustotal_recovery"])
+
+    @patch("ghostwriter.shepherd.tasks.SlackNotification")
+    @patch("ghostwriter.modules.review.DomainReview.session.get")
+    def test_batch_rechecks_active_domains_and_restores_virustotal_burns(self, mock_get, mock_slack):
+        self.record_virustotal_burn()
+        scanner_reason = "1 VirusTotal scanner(s) flagged the domain as malicious.\nTest scanner (phishing)"
+        scanner_burn = DomainFactory(
+            domain_status=self.domain.domain_status,
+            health_status=self.burned_status,
+            burned_explanation=scanner_reason,
+            virustotal_burned=True,
+            virustotal_recovery=True,
+        )
+        manual_burn = DomainFactory(
+            domain_status=self.domain.domain_status,
+            health_status=self.burned_status,
+            burned_explanation="Operator confirmed detection.",
+        )
+        DomainFactory(
+            domain_status=self.domain.domain_status,
+            expired=True,
+            health_status=self.burned_status,
+            burned_explanation=LEGACY_DGA_REASON,
+            virustotal_burned=True,
+        )
+        report = {
+            "tags": ["dga"],
+            "categories": {"Forcepoint ThreatSeeker": "Newly Registered Websites"},
+            "last_analysis_stats": {"malicious": 0, "harmless": 12},
+        }
+        mock_get.return_value = Mock(ok=True, json=Mock(return_value={"data": {"attributes": report}}))
+        original_status = self.domain.domain_status_id
+
+        results = check_domains()
+
+        self.assertEqual(set(results), {"errors", self.domain.pk, scanner_burn.pk, manual_burn.pk})
+        for domain in (self.domain, scanner_burn):
+            domain.refresh_from_db()
+            self.assertEqual(results[domain.pk]["change"], "restored to healthy")
+            self.assertEqual(domain.health_status, self.healthy_status)
+            self.assertEqual(domain.virustotal_tags, ["dga"])
+            self.assertEqual(domain.burned_explanation, "")
+            self.assertFalse(domain.virustotal_burned)
+        manual_burn.refresh_from_db()
+        self.assertEqual(manual_burn.health_status, self.burned_status)
+        self.assertEqual(manual_burn.virustotal_tags, ["dga"])
+        self.assertEqual(self.domain.domain_status_id, original_status)
+        self.assertEqual(mock_get.call_count, 3)
+        mock_slack.return_value.send_msg.assert_not_called()
+
+    @patch("ghostwriter.shepherd.tasks.SlackNotification")
+    @patch("ghostwriter.modules.review.DomainReview.session.get")
+    def test_recheck_updates_a_virustotal_burn_reason_without_duplicate_alert(self, mock_get, mock_slack):
+        self.record_virustotal_burn()
+        report = {"categories": {"Test vendor": "Phishing"}}
+        mock_get.return_value = Mock(ok=True, json=Mock(return_value={"data": {"attributes": report}}))
+
+        results = check_domains(self.domain.pk)
+
+        self.domain.refresh_from_db()
+        self.assertEqual(results[self.domain.pk]["change"], "burn reason updated")
+        self.assertEqual(self.domain.health_status, self.burned_status)
+        self.assertEqual(
+            self.domain.burned_explanation, "Test vendor has assigned the domain an undesirable category: Phishing."
+        )
+        self.assertTrue(self.domain.virustotal_burned)
+        mock_slack.return_value.send_msg.assert_not_called()
+
+    @patch("ghostwriter.shepherd.tasks.SlackNotification")
+    @patch("ghostwriter.modules.review.DomainReview.session.get")
+    def test_positive_then_clean_scan_preserves_an_operator_burn(self, mock_get, mock_slack):
+        self.record_virustotal_burn()
+        reason = "Operator confirmed detection."
+        domain = Domain.objects.filter(pk=self.domain.pk)
+        domain.update(health_status=self.healthy_status)
+        domain.update(health_status=self.burned_status, burned_explanation=reason)
+        mock_get.side_effect = [
+            Mock(ok=True, json=Mock(return_value={"data": {"attributes": {"categories": {"Vendor": "Phishing"}}}})),
+            Mock(ok=True, json=Mock(return_value={"data": {"attributes": {"last_analysis_stats": {"malicious": 0}}}})),
+        ]
+        for _ in range(2):
+            check_domains(self.domain.pk)
+            self.domain.refresh_from_db()
+            self.assertEqual(self.domain.health_status, self.burned_status)
+            self.assertEqual(self.domain.burned_explanation, reason)
+            self.assertFalse(self.domain.virustotal_burned)
+        mock_slack.return_value.send_msg.assert_not_called()
+
+    def test_direct_health_edit_resets_recovery(self):
+        self.record_virustotal_burn()
+        questionable = HealthStatusFactory(health_status="Questionable")
+        Domain.objects.filter(pk=self.domain.pk).update(health_status=questionable)
+        self.domain.refresh_from_db()
+        self.assertFalse(self.domain.virustotal_burned)
+        self.assertFalse(self.domain.virustotal_recovery)
+
+    @patch("ghostwriter.modules.review.DomainReview.session.get")
+    @patch("ghostwriter.shepherd.tasks.requests.Session")
+    def test_virustotal_recovers_while_namecheap_lock_blocks_checkout(self, session, vt_get):
+        NamecheapConfigurationFactory()
+        self.domain.registrar = "Namecheap"
+        self.domain.save(update_fields=["registrar"])
+        self.domain.whois_status.whois_status = "Enabled"
+        self.domain.whois_status.save(update_fields=["whois_status"])
+        session.return_value.get.return_value = Mock(
+            ok=True,
+            content=b"""<ApiResponse Status="OK"><CommandResponse>
+                <DomainGetListResult><Domain Name="app.example.com" IsExpired="false"
+                    IsLocked="true" AutoRenew="true" WhoisGuard="ENABLED"
+                    Created="01/01/2025" Expires="01/01/2099"/></DomainGetListResult>
+                <Paging><TotalItems>1</TotalItems><PageSize>10</PageSize></Paging>
+                </CommandResponse></ApiResponse>""",
+        )
+        self.assertEqual(fetch_namecheap_domains()["errors"], {})
+        self.domain.refresh_from_db()
+        self.assertTrue(self.domain.registrar_locked)
+        self.assertFalse(self.domain.can_checkout)
+        self.assertEqual(self.domain.health_status, self.healthy_status)
+        self.assertFalse(self.domain.virustotal_recovery)
+
+        Domain.objects.filter(pk=self.domain.pk).update(registrar_locked=False)
+        self.assertEqual(fetch_namecheap_domains()["errors"], {})
+        self.domain.refresh_from_db()
+        self.assertTrue(self.domain.registrar_locked)
+        self.assertFalse(self.domain.can_checkout)
+
+        self.record_virustotal_burn()
+        self.assertEqual(fetch_namecheap_domains()["errors"], {})
+        self.domain.refresh_from_db()
+        self.assertTrue(self.domain.virustotal_burned)
+        self.assertTrue(self.domain.virustotal_recovery)
+        self.assertEqual(self.domain.burned_explanation, LEGACY_DGA_REASON)
+        vt_get.return_value = Mock(
+            ok=True, json=Mock(return_value={"data": {"attributes": {"last_analysis_stats": {"harmless": 12}}}})
+        )
+        self.assertEqual(check_domains(self.domain.pk)[self.domain.pk]["change"], "restored to healthy")
+        self.domain.refresh_from_db()
+        self.assertEqual(self.domain.health_status, self.healthy_status)
+        self.assertTrue(self.domain.registrar_locked)
+        self.assertFalse(self.domain.can_checkout)
+
+        response = session.return_value.get.return_value
+        locked_response = response.content
+        response.content = locked_response.replace(b' IsLocked="true"', b'')
+        self.assertEqual(fetch_namecheap_domains()["errors"], {})
+        self.domain.refresh_from_db()
+        self.assertTrue(self.domain.registrar_locked)
+
+        response.content = locked_response.replace(b'IsLocked="true"', b'IsLocked="false"')
+        self.assertEqual(fetch_namecheap_domains()["errors"], {})
+        self.domain.refresh_from_db()
+        self.assertFalse(self.domain.registrar_locked)
+        self.assertTrue(self.domain.can_checkout)
+        self.assertEqual(self.domain.health_status, self.healthy_status)
+
+        response.content = locked_response
+        self.assertEqual(fetch_namecheap_domains()["errors"], {})
+        self.domain.refresh_from_db()
+        self.assertTrue(self.domain.registrar_locked)
+        self.assertFalse(self.domain.can_checkout)
+        self.assertEqual(self.domain.health_status, self.healthy_status)
+
+    def test_editing_a_burn_explanation_keeps_virustotal_attribution(self):
+        self.record_virustotal_burn()
+        Domain.objects.filter(pk=self.domain.pk).update(burned_explanation="Reviewed by an operator.")
+
+        self.domain.refresh_from_db()
+        self.assertTrue(self.domain.burned_by_virustotal)
+
+    @patch("ghostwriter.modules.review.DomainReview.session.get")
+    def test_recovery_preference_can_allow_manual_recovery_or_block_an_automatic_burn(self, mock_get):
+        report = {"last_analysis_stats": {"malicious": 0, "harmless": 2}}
+        mock_get.return_value = Mock(ok=True, json=Mock(return_value={"data": {"attributes": report}}))
+        self.record_virustotal_burn()
+        Domain.objects.filter(pk=self.domain.pk).update(virustotal_recovery=False)
+
+        check_domains(self.domain.pk)
+
+        self.domain.refresh_from_db()
+        self.assertTrue(self.domain.burned_by_virustotal)
+
+        questionable = HealthStatusFactory(health_status="Questionable")
+        reason = "Operator confirmed a report worth reviewing."
+        for health_status in (self.burned_status, questionable):
+            with self.subTest(health_status=health_status):
+                Domain.objects.filter(pk=self.domain.pk).update(
+                    health_status=health_status,
+                    burned_explanation=reason,
+                    virustotal_burned=False,
+                )
+                Domain.objects.filter(pk=self.domain.pk).update(virustotal_recovery=True)
+
+                result = check_domains(self.domain.pk)[self.domain.pk]
+
+                self.domain.refresh_from_db()
+                self.assertEqual(result["change"], "restored to healthy")
+                self.assertEqual(self.domain.health_status, self.healthy_status)
+                self.assertEqual(self.domain.burned_explanation, reason)
+                self.assertFalse(self.domain.virustotal_burned)
+
+    @patch("ghostwriter.modules.review.DomainReview.session.get")
+    def test_unavailable_or_incomplete_report_leaves_legacy_burn_in_place(self, mock_get):
+        self.record_virustotal_burn()
+        mock_get.side_effect = [
+            Mock(ok=False, status_code=404),
+            Mock(ok=True, json=Mock(return_value={"data": {"attributes": {"tags": ["dga"]}}})),
+        ]
+
+        for expected_change in ("error", "recheck inconclusive"):
+            results = check_domains(self.domain.pk)
+
+            self.domain.refresh_from_db()
+            self.assertEqual(results[self.domain.pk]["change"], expected_change)
+            self.assertEqual(self.domain.health_status, self.burned_status)
+            self.assertEqual(self.domain.burned_explanation, LEGACY_DGA_REASON)
+
+    @patch("ghostwriter.modules.review.DomainReview.session.get")
+    def test_inconclusive_reports_leave_burn_until_a_scanner_returns_a_clean_verdict(self, mock_get):
+        self.record_virustotal_burn()
+        reports = (
+            {"last_analysis_stats": {"malicious": 0, "timeout": 2}},
+            {"last_analysis_results": {"Scanner": {"category": "timeout"}}},
+        )
+        for report in reports:
+            with self.subTest(report=report):
+                mock_get.return_value = Mock(ok=True, json=Mock(return_value={"data": {"attributes": report}}))
+
+                result = check_domains(self.domain.pk)[self.domain.pk]
+
+                self.domain.refresh_from_db()
+                self.assertEqual(result["change"], "recheck inconclusive")
+                self.assertTrue(self.domain.burned_by_virustotal)
+
+        report = {
+            "last_analysis_stats": {"malicious": 0, "timeout": 2},
+            "last_analysis_results": {"Scanner": {"category": "harmless"}},
+        }
+        mock_get.return_value = Mock(ok=True, json=Mock(return_value={"data": {"attributes": report}}))
+
+        result = check_domains(self.domain.pk)[self.domain.pk]
+
+        self.domain.refresh_from_db()
+        self.assertEqual(result["change"], "restored to healthy")
+        self.assertEqual(self.domain.health_status, self.healthy_status)
+
+    @patch("ghostwriter.modules.review.DomainReview.session.get")
+    def test_suspicious_verdict_burns_and_prevents_recovery_even_with_clean_verdict(self, mock_get):
+        reports = (
+            {"last_analysis_stats": {"suspicious": 5}},
+            {
+                "last_analysis_results": {"Scanner": {"category": "suspicious"}},
+                "last_analysis_stats": {"undetected": 1},
+            },
+        )
+        for report, expected in zip(reports, ("burned", "burn reason updated")):
+            mock_get.return_value = Mock(ok=True, json=Mock(return_value={"data": {"attributes": report}}))
+            self.assertEqual(check_domains(self.domain.pk)[self.domain.pk]["change"], expected)
+            self.domain.refresh_from_db()
+            self.assertTrue(self.domain.burned_by_virustotal)
+            self.assertIn("flagged the domain as suspicious", self.domain.burned_explanation)
+
+    @patch("ghostwriter.modules.review.DomainReview.session.get")
+    def test_individual_refresh_skips_expired_registration_with_future_expiration(self, mock_get):
+        self.domain.expired = True
+        self.domain.save(update_fields=["expired"])
+        self.assertFalse(self.domain.expired_by_date())
+
+        self.assertEqual(check_domains(self.domain.pk), {"errors": {}})
+        mock_get.assert_not_called()
+
+    def test_expiration_check_preserves_inventory_and_health(self):
+        self.record_virustotal_burn()
+        reserved = DomainStatusFactory(domain_status="Reserved")
+        self.domain.domain_status = reserved
+        self.domain.auto_renew = False
+        self.domain.expiration = date.today() - timedelta(days=1)
+        self.domain.save(update_fields=["domain_status", "auto_renew", "expiration"])
+        renewing = DomainFactory(
+            domain_status=reserved, auto_renew=True, expiration=date.today() - timedelta(days=1)
+        )
+
+        results = check_expiration()["updates"]
+
+        self.domain.refresh_from_db()
+        renewing.refresh_from_db()
+        self.assertEqual(results[self.domain.pk]["change"], "expired")
+        self.assertTrue(self.domain.expired)
+        self.assertEqual(self.domain.domain_status, reserved)
+        self.assertTrue(self.domain.burned_by_virustotal)
+        self.assertEqual(results[renewing.pk]["change"], "auto-renewed")
+        self.assertEqual(renewing.domain_status, reserved)
+        self.assertFalse(renewing.is_expired())
+
+    def test_graphql_inventory_update_requires_checkout_release(self):
+        available = self.domain.domain_status
+        unavailable = DomainStatusFactory(domain_status="Unavailable")
+        domain = Domain.objects.filter(pk=self.domain.pk)
+        domain.update(domain_status=unavailable)
+        HistoryFactory(domain=self.domain, end_date=date.today() + timedelta(days=1))
+
+        with self.assertRaisesMessage(IntegrityError, "Release the current checkout"), transaction.atomic():
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT set_config('hasura.user', %s, true)", ['{"x-hasura-role":"user"}'])
+            domain.update(domain_status=available)
+
+        self.domain.refresh_from_db()
+        self.assertEqual(self.domain.domain_status, unavailable)
+        self.assertEqual(domain.update(domain_status=available), 1)
+
+    def test_expiration_task_does_not_overwrite_a_concurrent_date_change(self):
+        overdue = date.today() - timedelta(days=1)
+        renewed = date.today() + timedelta(days=90)
+        filter_domains = Domain.objects.filter
+
+        def renew_before_update(**kwargs):
+            if kwargs.get("pk") == self.domain.pk:
+                filter_domains(pk=self.domain.pk).update(expiration=renewed)
+            return filter_domains(**kwargs)
+
+        for auto_renew in (False, True):
+            with self.subTest(auto_renew=auto_renew):
+                filter_domains(pk=self.domain.pk).update(expiration=overdue, auto_renew=auto_renew)
+                with patch.object(Domain.objects, "filter", side_effect=renew_before_update):
+                    result = check_expiration()["updates"][self.domain.pk]
+                self.domain.refresh_from_db()
+                self.assertEqual(result["change"], "domain changed during expiration check")
+                self.assertEqual(self.domain.expiration, renewed)
+                self.assertFalse(self.domain.expired)
+
+    def test_status_migration_preserves_health_and_current_checkouts(self):
+        migration = import_module("ghostwriter.shepherd.migrations.0056_separate_domain_inventory_from_health")
+        legacy_burned = DomainStatusFactory(domain_status="Burned")
+        legacy_expired = DomainStatusFactory(domain_status="Expired")
+        checked_out = DomainFactory(domain_status=legacy_burned, health_status=self.burned_status)
+        HistoryFactory(domain=checked_out)
+        historical = DomainFactory(domain_status=legacy_expired, expired=True)
+        needs_review = DomainFactory(domain_status=legacy_burned, health_status=self.burned_status)
+
+        migration.migrate_inventory_statuses(apps, connection.schema_editor())
+
+        checked_out.refresh_from_db()
+        historical.refresh_from_db()
+        needs_review.refresh_from_db()
+        self.assertEqual(checked_out.domain_status.domain_status, "Unavailable")
+        self.assertEqual(checked_out.health_status, self.burned_status)
+        self.assertEqual(historical.domain_status.domain_status, "Reserved")
+        self.assertTrue(historical.is_expired())
+        self.assertEqual(needs_review.domain_status.domain_status, "Reserved")
+        self.assertEqual(needs_review.health_status, self.burned_status)
+        self.assertFalse(type(legacy_burned).objects.filter(domain_status__in=["Burned", "Expired"]).exists())
+
+    @patch("ghostwriter.modules.review.DomainReview.session.get")
+    def test_individual_recheck_preserves_a_manual_burn_added_during_lookup(self, mock_get):
+        self.record_virustotal_burn()
+        reason = "Operator confirmed detection during the review."
+
+        def update_burn_reason(*args, **kwargs):
+            Domain.objects.filter(pk=self.domain.pk).update(burned_explanation=reason)
+            report = {"last_analysis_stats": {"malicious": 0, "harmless": 12}}
+            return Mock(ok=True, json=Mock(return_value={"data": {"attributes": report}}))
+
+        mock_get.side_effect = update_burn_reason
+        results = check_domains(self.domain.pk)
+
+        self.domain.refresh_from_db()
+        self.assertEqual(results[self.domain.pk]["change"], "domain changed during recheck")
+        self.assertEqual(self.domain.health_status, self.burned_status)
+        self.assertEqual(self.domain.burned_explanation, reason)
+
+    @patch("ghostwriter.modules.review.DomainReview.session.get")
+    def test_older_clean_recheck_cannot_overwrite_newer_unchanged_burn(self, mock_get):
+        reason = "Vendor has assigned the domain an undesirable category: Phishing."
+        self.record_virustotal_burn(reason)
+        categories = {"Vendor": "Phishing"}
+        Domain.objects.filter(pk=self.domain.pk).update(categorization=categories, last_health_check=date.today())
+        newer = Mock(ok=True, json=Mock(return_value={"data": {"attributes": {"categories": categories}}}))
+        older = Mock(
+            ok=True, json=Mock(return_value={"data": {"attributes": {"last_analysis_stats": {"harmless": 8}}}})
+        )
+
+        def complete_newer_recheck(*args, **kwargs):
+            mock_get.side_effect = None
+            mock_get.return_value = newer
+            self.assertEqual(check_domains(self.domain.pk)[self.domain.pk]["change"], "no action")
+            return older
+
+        mock_get.side_effect = complete_newer_recheck
+        result = check_domains(self.domain.pk)[self.domain.pk]
+
+        self.domain.refresh_from_db()
+        self.assertEqual(result["change"], "domain changed during recheck")
+        self.assertTrue(self.domain.burned_by_virustotal)
+        self.assertEqual(self.domain.burned_explanation, reason)
+        self.assertEqual(self.domain.categorization, categories)
+
+    @patch("ghostwriter.modules.review.DomainReview.session.get")
+    def test_conflicting_burn_finding_gets_one_fresh_recheck(self, mock_get):
+        self.record_virustotal_burn()
+        clean = Mock(
+            ok=True, json=Mock(return_value={"data": {"attributes": {"last_analysis_stats": {"harmless": 8}}}})
+        )
+        findings = Mock(
+            ok=True, json=Mock(return_value={"data": {"attributes": {"categories": {"Vendor": "Phishing"}}}})
+        )
+
+        def complete_clean_recheck(*args, **kwargs):
+            mock_get.side_effect = [clean, findings]
+            self.assertEqual(check_domains(self.domain.pk)[self.domain.pk]["change"], "restored to healthy")
+            return findings
+
+        mock_get.side_effect = complete_clean_recheck
+        self.assertEqual(check_domains(self.domain.pk)[self.domain.pk]["change"], "burned")
+        self.domain.refresh_from_db()
+        self.assertTrue(self.domain.burned_by_virustotal)
+        self.assertEqual(mock_get.call_count, 3)
+
+    def test_migration_recognizes_older_automatic_burns_and_preserves_manual_or_mixed_reasons(self):
+        migration = import_module("ghostwriter.shepherd.migrations.0055_virustotal_burn_tracking")
+        scanner_reason = (
+            "2 VirusTotal scanner(s) flagged the domain as malicious:\nScanner (phishing)\nVendor (malware)"
+        )
+        category_reason = "Vendor has assigned the domain an undesirable category: Phishing."
+        cases = (
+            (LEGACY_DGA_REASON, True),
+            (scanner_reason, True),
+            (category_reason, True),
+            (LEGACY_DGA_REASON + "\n" + category_reason, True),
+            (scanner_reason + "\nOperator confirmed detection.", False),
+            ("Operator confirmed detection.", False),
+        )
+        rows = [
+            (
+                DomainFactory(
+                    domain_status=self.domain.domain_status,
+                    health_status=self.burned_status,
+                    burned_explanation=reason,
+                    last_health_check=self.domain.creation,
+                ),
+                automatic,
+            )
+            for reason, automatic in cases
+        ]
+        explicitly_burned = DomainFactory(
+            domain_status=DomainStatusFactory(domain_status="Burned"),
+            health_status=self.burned_status,
+            burned_explanation=LEGACY_DGA_REASON,
+            last_health_check=self.domain.creation,
+        )
+        rows.append((explicitly_burned, False))
+
+        migration.backfill_virustotal_burns(apps, connection.schema_editor())
+
+        for domain, automatic in rows:
+            with self.subTest(domain=domain.name):
+                domain.refresh_from_db()
+                self.assertEqual(domain.virustotal_burned, automatic)
+
+    @patch("ghostwriter.shepherd.tasks.SlackNotification")
+    @patch("ghostwriter.modules.review.DomainReview.session.get")
+    def test_informational_tags_and_votes_do_not_burn_or_notify(self, mock_get, mock_slack):
+        tags = ["dga", "newly-registered", "potential-c2"]
+        categories = {"Vendor": "Newly Registered Domains"}
+        mock_get.return_value = Mock(
+            ok=True,
+            json=Mock(
+                return_value={
+                    "data": {
+                        "attributes": {
+                            "tags": tags,
+                            "categories": categories,
+                            "last_analysis_stats": {"malicious": 0, "undetected": 1},
+                            "total_votes": {"malicious": 1, "harmless": 0},
+                            "reputation": -1,
+                        }
+                    }
+                }
+            ),
+        )
+
+        results = check_domains(self.domain.pk)
+
+        self.domain.refresh_from_db()
+        self.assertEqual(results["errors"], {})
+        self.assertEqual(self.domain.health_status.health_status, "Healthy")
+        self.assertEqual(self.domain.burned_explanation, "")
+        self.assertEqual(self.domain.categorization, categories)
+        self.assertEqual(self.domain.virustotal_tags, tags)
+        mock_slack.return_value.send_msg.assert_not_called()
+
+        mock_get.return_value.json.return_value = {"data": {"attributes": {"categories": categories}}}
+        check_domains(self.domain.pk)
+
+        self.domain.refresh_from_db()
+        self.assertEqual(self.domain.virustotal_tags, [])
+        mock_slack.return_value.send_msg.assert_not_called()
+
+    @patch("ghostwriter.shepherd.tasks.SlackNotification")
+    @patch("ghostwriter.modules.review.DomainReview.session.get")
+    def test_bad_category_burns_and_notifies_even_with_informational_tags(self, mock_get, mock_slack):
+        for category in ("Phishing", "Known infection source", "Parked domain. BOT NETWORKS."):
+            with self.subTest(category=category):
+                mock_slack.reset_mock()
+                Domain.objects.filter(pk=self.domain.pk).update(health_status=self.healthy_status)
+                attributes = {"tags": ["dga"], "categories": {"Test vendor": category}}
+                mock_get.return_value = Mock(ok=True, json=Mock(return_value={"data": {"attributes": attributes}}))
+
+                results = check_domains(self.domain.pk)
+
+                self.domain.refresh_from_db()
+                self.assertEqual(results[self.domain.pk]["change"], "burned")
+                self.assertEqual(self.domain.health_status.health_status, "Burned")
+                self.assertIn(
+                    "Test vendor has assigned the domain an undesirable category", self.domain.burned_explanation
+                )
+                self.assertNotIn("DGA", self.domain.burned_explanation)
+                self.assertTrue(self.domain.virustotal_burned)
+                self.assertTrue(self.domain.virustotal_recovery)
+                self.assertEqual(self.domain.categorization, attributes["categories"])
+                self.assertEqual(self.domain.virustotal_tags, ["dga"])
+                mock_slack.return_value.send_msg.assert_called_once()
+                self.assertEqual(
+                    mock_slack.return_value.send_msg.call_args.kwargs["message"], f"Domain burned: {self.domain.name}"
+                )
+
+    @patch("ghostwriter.shepherd.tasks.SlackNotification")
+    @patch("ghostwriter.modules.review.DomainReview.session.get")
+    def test_burn_alert_uses_default_channel_and_any_current_checkout_project(self, mock_get, mock_slack):
+        checkout = HistoryFactory(domain=self.domain, project=None)
+        project = ProjectFactory(slack_channel="#assessment")
+        report = {"categories": {"Vendor": "Phishing"}}
+        mock_get.return_value = Mock(ok=True, json=Mock(return_value={"data": {"attributes": report}}))
+
+        for checkout_project, channels in ((None, [None]), (project, [None, "#assessment"])):
+            with self.subTest(project=checkout_project):
+                checkout.project = checkout_project
+                checkout.save(update_fields=["project"])
+                mock_slack.reset_mock()
+                Domain.objects.filter(pk=self.domain.pk).update(health_status=self.healthy_status)
+
+                results = check_domains(self.domain.pk)
+
+                self.assertEqual(results["errors"], {})
+                self.assertEqual(results[self.domain.pk]["change"], "burned")
+                messages = mock_slack.return_value.send_msg.call_args_list
+                self.assertEqual([message.kwargs["channel"] for message in messages], channels)
+
+    @patch("ghostwriter.shepherd.tasks.SlackNotification")
+    @patch("ghostwriter.modules.review.DomainReview.session.get")
+    def test_malicious_scanner_verdict_burns_and_notifies_without_vendor_categories(self, mock_get, mock_slack):
+        for attributes in (
+            {"last_analysis_stats": {"malicious": 1}},
+            {"last_analysis_results": {"Test scanner": {"category": "malicious", "result": "phishing"}}},
+        ):
+            with self.subTest(attributes=attributes):
+                mock_slack.reset_mock()
+                Domain.objects.filter(pk=self.domain.pk).update(health_status=self.healthy_status)
+                mock_get.return_value = Mock(ok=True, json=Mock(return_value={"data": {"attributes": attributes}}))
+
+                results = check_domains(self.domain.pk)
+
+                self.domain.refresh_from_db()
+                self.assertEqual(results[self.domain.pk]["change"], "burned")
+                self.assertEqual(self.domain.health_status.health_status, "Burned")
+                self.assertIn(
+                    "1 VirusTotal scanner(s) flagged the domain as malicious.", self.domain.burned_explanation
+                )
+                mock_slack.return_value.send_msg.assert_called_once()
 
     @patch("ghostwriter.modules.review.DomainReview.session.get")
     def test_rejected_virustotal_request_fails_without_updating_domain(self, mock_get):
@@ -53,7 +638,8 @@ class DomainHealthTaskTests(TestCase):
     def test_missing_report_preserves_domain_and_continues_batch(self, mock_get, mock_sleep):
         self.domain.last_health_check = self.domain.creation
         self.domain.burned_explanation = "Previous health check explanation"
-        self.domain.save(update_fields=["last_health_check", "burned_explanation"])
+        self.domain.virustotal_tags = ["dga"]
+        self.domain.save(update_fields=["last_health_check", "burned_explanation", "virustotal_tags"])
 
         other_domain = DomainFactory(
             name="example.com",
@@ -88,6 +674,7 @@ class DomainHealthTaskTests(TestCase):
                 self.assertEqual(self.domain.last_health_check, original_health_check)
                 self.assertEqual(self.domain.health_status_id, original_health_status)
                 self.assertEqual(self.domain.burned_explanation, original_explanation)
+                self.assertEqual(self.domain.virustotal_tags, ["dga"])
                 self.assertEqual(results[self.domain.pk]["change"], "error")
                 self.assertIn("HTTP 404", results["errors"][self.domain.name])
                 self.assertEqual(results[other_domain.pk]["vt_results"]["categories"], categories)
@@ -116,3 +703,33 @@ class DomainHealthTaskTests(TestCase):
 
         with self.assertRaisesRegex(VirusTotalRequestError, r"HTTP 404"):
             review.get_domain_report(self.domain.name, subdomains=True)
+
+
+class VirusTotalRecoveryMigrationTests(TransactionTestCase):
+    def test_migration_initializes_recovery_from_burn_attribution(self):
+        previous = [("shepherd", "0056_separate_domain_inventory_from_health")]
+        current = [("shepherd", "0057_virustotal_recovery_flag")]
+        executor = MigrationExecutor(connection)
+        latest = executor.loader.graph.leaf_nodes("shepherd")
+        self.addCleanup(lambda: MigrationExecutor(connection).migrate(latest))
+        executor.migrate(previous)
+        old_apps = executor.loader.project_state(previous).apps
+        old_domain = old_apps.get_model("shepherd", "Domain")
+        burned, _ = old_apps.get_model("shepherd", "HealthStatus").objects.get_or_create(health_status="Burned")
+        expected = {}
+        for attributed in (False, True):
+            domain = old_domain.objects.create(
+                name=f"burn-{int(attributed)}.example",
+                domain_status=None,
+                whois_status=None,
+                health_status=burned,
+                creation=date.today(),
+                expiration=date.today() + timedelta(days=1),
+                virustotal_burned=attributed,
+            )
+            expected[domain.pk] = (attributed, attributed)
+
+        MigrationExecutor(connection).migrate(current)
+
+        actual = Domain.objects.filter(pk__in=expected).values_list("pk", "virustotal_recovery", "virustotal_burned")
+        self.assertEqual({pk: (allowed, attributed) for pk, allowed, attributed in actual}, expected)

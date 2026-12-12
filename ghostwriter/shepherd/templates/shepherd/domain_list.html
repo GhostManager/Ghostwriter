@@ -35,7 +35,7 @@
           {% if has_domains %}
             <p class="empty-state-title">No matching domains</p>
             <p class="empty-state-description">Try broadening your filters or view the full domain catalog.</p>
-            <a class="btn btn-outline-secondary btn-sm mt-3" href="{% url 'shepherd:domains' %}?domain=">View all domains</a>
+            <a class="btn btn-outline-secondary btn-sm mt-3" href="{% url 'shepherd:domains' %}?exclude_expired=false">View all domains</a>
           {% else %}
             <p class="empty-state-title">No domains yet</p>
             <p class="empty-state-description">Create the first domain to make it available for project use.</p>
@@ -54,7 +54,7 @@
             <thead>
               <tr>
                 <th id="domain" class="align-middle text-start" data-no-hide>Domain</th>
-                <th class="align-middle text-start" data-internal-name="status">Status</th>
+                <th class="align-middle text-start" data-internal-name="status">Inventory</th>
                 <th class="align-middle text-start" data-internal-name="health">Health</th>
                 <th class="align-middle text-start sorter-false" data-internal-name="categorization">Categorization</th>
                 <th class="align-middle text-start" data-internal-name="creation" data-hide-default>Purchase Date</th>
@@ -74,7 +74,17 @@
                       <i class="fas fa-arrow-right" aria-hidden="true"></i>
                     </a>
                   </td>
-                  {% if domain.domain_status.domain_status == "Available" %}
+                  {% if domain.is_expired %}
+                    <td class="align-middle text-start" data-label="Inventory">
+                      <span class="library-tag library-tag-danger">
+                        <i class="fas fa-calendar-times" aria-hidden="true"></i>Expired
+                      </span>
+                    </td>
+                  {% elif domain.registrar_locked %}
+                    <td class="align-middle text-start" data-label="Inventory">
+                      {% include "snippets/domain_inventory_badge.html" %}
+                    </td>
+                  {% elif domain.domain_status.domain_status == "Available" %}
                     <td class="align-middle text-start" data-label="Status">
                       <span class="library-tag library-tag-success">
                         <i class="fas fa-check-circle" aria-hidden="true"></i>{{ domain.domain_status }}
@@ -92,12 +102,6 @@
                                 datetime="{{ domain.checkout_project_end|date:'Y-m-d' }}">{{ domain.checkout_project_end }}</time>
                         </span>
                       {% endif %}
-                    </td>
-                  {% elif domain.domain_status.domain_status == "Burned" or domain.domain_status.domain_status == "Expired" %}
-                    <td class="align-middle text-start" data-label="Status">
-                      <span class="library-tag library-tag-danger">
-                        <i class="fas fa-exclamation-triangle" aria-hidden="true"></i>{{ domain.domain_status }}
-                      </span>
                     </td>
                   {% else %}
                     <td class="align-middle text-start" data-label="Status">
@@ -164,7 +168,7 @@
                               onclick="openModal('#domain_detail_{{ domain.id }}')">
                         <i class="fas fa-eye" aria-hidden="true"></i>
                       </button>
-                      {% if domain.domain_status.domain_status == "Available" or domain.domain_status.domain_status == "Burned" %}
+                      {% if domain.can_checkout %}
                         <a class="report-row-action" href="{% url 'shepherd:checkout' domain.id %}"
                            title="Check out domain" aria-label="Check out {{ domain.name }}">
                           <i class="fas fa-sign-out-alt" aria-hidden="true"></i>

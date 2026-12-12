@@ -3,6 +3,7 @@ import json
 import logging
 import re
 from datetime import date, timedelta
+from unittest.mock import patch
 from uuid import uuid4
 
 # Django Imports
@@ -16,6 +17,7 @@ from django.utils.formats import date_format
 # 3rd Party Libraries
 from bs4 import BeautifulSoup
 from django_q.models import Failure, Task
+from tablib import Dataset
 
 # Ghostwriter Libraries
 from ghostwriter.factories import (
@@ -29,6 +31,7 @@ from ghostwriter.factories import (
     DomainStatusFactory,
     ExtraFieldModelFactory,
     ExtraFieldSpecFactory,
+    HealthStatusFactory,
     HistoryFactory,
     NamecheapConfigurationFactory,
     ProjectAssignmentFactory,
@@ -41,7 +44,10 @@ from ghostwriter.factories import (
     UserFactory,
     VirusTotalConfigurationFactory,
 )
+from ghostwriter.shepherd.forms import DomainForm
 from ghostwriter.shepherd.forms_server import TransientServerForm
+from ghostwriter.shepherd.models import Domain
+from ghostwriter.shepherd.resources import DomainResource
 
 logging.disable(logging.CRITICAL)
 
@@ -252,7 +258,6 @@ class DomainListViewTests(TestCase):
 
         available_status = DomainStatusFactory(domain_status="Available", id=1)
         unavailable_status = DomainStatusFactory(domain_status="Unavailable", id=2)
-        cls.expired_status = DomainStatusFactory(domain_status="Expired", id=3)
         cls.user = UserFactory(password=PASSWORD)
         DomainFactory(name="specterops.io", categorization={"vendor": "business"}, domain_status=available_status)
         DomainFactory(name="ghostwriter.wiki", categorization={"vendor": "media"}, domain_status=available_status)
@@ -265,7 +270,7 @@ class DomainListViewTests(TestCase):
         DomainFactory(
             name="expired.com",
             categorization={"vendor": "uncategorized"},
-            domain_status=cls.expired_status,
+            domain_status=available_status,
             expiration=timezone.now() - timedelta(days=1),
             expired=True,
             auto_renew=False,
@@ -355,6 +360,7 @@ class DomainListViewTests(TestCase):
         available_status = DomainStatusFactory._meta.model.objects.get(domain_status="Available")
         for days_until_expiration, auto_renew, badge, label in (
             (-1, False, "library-tag-danger", "Expired"),
+            (-1, True, "library-tag-danger", "Expired"),
             (30, False, "library-tag-warning", "Expiring soon"),
             (31, False, "library-tag-neutral", None),
             (7, True, "library-tag-neutral", None),
@@ -362,7 +368,7 @@ class DomainListViewTests(TestCase):
             with self.subTest(days_until_expiration=days_until_expiration, auto_renew=auto_renew):
                 expiration = today + timedelta(days=days_until_expiration)
                 domain = DomainFactory(expiration=expiration, auto_renew=auto_renew, domain_status=available_status)
-                response = self.client_auth.get(self.uri, {"domain": domain.name})
+                response = self.client_auth.get(self.uri, {"domain": domain.name, "exclude_expired": "false"})
                 self.assertEqual(response.status_code, 200)
                 page = BeautifulSoup(response.content, "html.parser")
                 header = page.select_one('th[data-internal-name="expiration"]')
@@ -408,6 +414,19 @@ class DomainListViewTests(TestCase):
         self.assertNotIn("</script>", match.group(1))
         self.assertIn(r"\u003C/script\u003E", match.group(1))
 
+    def test_autocomplete_includes_legacy_category_lists(self):
+        self.checked_out_domain.categorization = {
+            "Legacy vendor": ["Technology", "News, Reference"],
+            "Other vendor": "Education",
+        }
+        self.checked_out_domain.save(update_fields=["categorization"])
+
+        response = self.client_auth.get(self.uri)
+
+        autocomplete = response.context["autocomplete"]
+        for label in ("technology", "news", "reference", "education"):
+            self.assertIn(label, autocomplete)
+
     def test_tag_autocomplete_is_scoped_to_domains(self):
         domain = DomainFactory._meta.model.objects.first()
         domain.tags.add("domain-only-tag")
@@ -426,17 +445,19 @@ class DomainListViewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(response.context["filter"].qs), 3)
 
-        # Filter defaults to filtering out expired domains, so we should only see 4
+        # Explicit searches hide expired registrations by default.
         response = self.client_auth.get(f"{self.uri}?domain=")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(len(response.context["filter"].qs), 5)
+        self.assertEqual(len(response.context["filter"].qs), 4)
 
-        # The Expired status is the only expired-domain control.
-        response = self.client_auth.get(
-            f"{self.uri}?domain_status={self.expired_status.pk}&exclude_expired=on"
-        )
+        response = self.client_auth.get(f"{self.uri}?domain_status=1&exclude_expired=false")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(len(response.context["filter"].qs), 1)
+        self.assertEqual(len(response.context["filter"].qs), 4)
+        self.assertContains(response, "expired.com")
+
+        response = self.client_auth.get(f"{self.uri}?domain_status=1&exclude_expired=false&exclude_expired=on")
+        self.assertEqual(len(response.context["filter"].qs), 3)
+        self.assertFalse(response.context["filter"].qs.filter(name="expired.com").exists())
 
         response = self.client_auth.get(f"{self.uri}?domain=spec")
         self.assertEqual(response.status_code, 200)
@@ -681,6 +702,152 @@ class DomainDetailViewTests(TestCase):
         )
         self.assertNotContains(response, 'class="dropdown-menu-btn"')
 
+    def test_virustotal_tags_are_shown_as_neutral_tags(self):
+        self.domain.virustotal_tags = ["dga", "newly-registered", "<em>example</em>"]
+        self.domain.save(update_fields=["virustotal_tags"])
+
+        response = self.client_auth.get(self.uri)
+        page = BeautifulSoup(response.content, "html.parser")
+
+        help_button = page.select_one('#health dt button[data-bs-toggle="tooltip"]')
+        self.assertIsNotNone(help_button)
+        tags = help_button.find_parent(class_="detail-field").select("dd .library-tag-neutral")
+        self.assertEqual(help_button["aria-label"], "About VirusTotal tags")
+        self.assertEqual(help_button.parent.get_text(strip=True), "VirusTotal tags")
+        self.assertIn("Use them as context when making operational security decisions.", help_button["title"])
+        self.assertEqual([tag.get_text(strip=True) for tag in tags], self.domain.virustotal_tags)
+        self.assertContains(response, "&lt;em&gt;example&lt;/em&gt;")
+        self.assertNotContains(response, "<em>example</em>")
+
+    def test_automatic_burn_source_and_recovery_are_visible(self):
+        configuration = VirusTotalConfigurationFactory(enable=True)
+        self.domain.health_status = HealthStatusFactory(health_status="Burned")
+        reason = "Vendor has assigned the domain an undesirable category: Phishing."
+        self.domain.burned_explanation = reason
+        self.domain.virustotal_burned = True
+        self.domain.virustotal_recovery = True
+        self.domain.save(update_fields=["health_status", "burned_explanation", "virustotal_burned", "virustotal_recovery"])
+
+        response = self.client_auth.get(self.uri)
+        panel = BeautifulSoup(response.content, "html.parser").select_one('[aria-labelledby="domain-burned-heading"]')
+        self.assertEqual(panel.select_one(".library-tag").get_text(strip=True), "VirusTotal")
+        self.assertIn("A clean VirusTotal recheck can restore this domain to Healthy.", panel.get_text(" ", strip=True))
+        self.assertIn(reason, panel.get_text(" ", strip=True))
+
+        self.domain.registrar_locked = True
+        self.domain.save(update_fields=["registrar_locked"])
+        response = self.client_auth.get(self.uri)
+        self.assertContains(response, "A clean VirusTotal recheck can restore this domain to Healthy.")
+
+        configuration.enable = False
+        configuration.save(update_fields=["enable"])
+        response = self.client_auth.get(self.uri)
+        self.assertContains(response, "Automatic recovery is unavailable while VirusTotal is disabled.")
+
+    def test_burn_without_automatic_source_shows_manual_review(self):
+        self.domain.health_status = HealthStatusFactory(health_status="Burned")
+        self.domain.burned_explanation = "Operator confirmed exposure."
+        self.domain.save(update_fields=["health_status", "burned_explanation"])
+
+        response = self.client_auth.get(self.uri)
+        panel = BeautifulSoup(response.content, "html.parser").select_one('[aria-labelledby="domain-burned-heading"]')
+        self.assertEqual(panel.select_one(".library-tag").get_text(strip=True), "Operator or other source")
+        self.assertIn("An operator must review and clear this burn.", panel.get_text(" ", strip=True))
+        self.assertIn("Operator confirmed exposure.", panel.get_text(" ", strip=True))
+
+    def test_questionable_health_shows_its_explanation(self):
+        VirusTotalConfigurationFactory(enable=True)
+        self.domain.health_status = HealthStatusFactory(health_status="Questionable")
+        self.domain.burned_explanation = "Flagged during an assessment."
+        self.domain.save(update_fields=["health_status", "burned_explanation"])
+        self.domain.virustotal_recovery = True
+        self.domain.save(update_fields=["virustotal_recovery"])
+
+        response = self.client_auth.get(self.uri)
+
+        self.assertContains(response, "Why this domain is questionable")
+        self.assertContains(response, "Flagged during an assessment.")
+        self.assertContains(response, "A clean VirusTotal recheck can restore this domain to Healthy.")
+        self.assertNotContains(response, "Burn source")
+
+    def test_expired_domain_shows_status_and_categorization_notices(self):
+        VirusTotalConfigurationFactory(enable=True)
+        self.domain.expiration = date.today() - timedelta(days=1)
+        self.domain.auto_renew = True
+        self.domain.expired = False
+        self.domain.save(update_fields=["expiration", "auto_renew", "expired"])
+
+        response = self.client_auth.get(self.uri)
+        page = BeautifulSoup(response.content, "html.parser")
+
+        expiry_notice = page.select_one("#details .infrastructure-status-note-danger[role='alert']")
+        self.assertIsNotNone(expiry_notice)
+        self.assertIn("Domain expired.", expiry_notice.get_text(" ", strip=True))
+        health_notice = page.select_one("#health .infrastructure-status-note-warning[role='note']")
+        self.assertIsNotNone(health_notice)
+        self.assertIn("This domain has expired.", health_notice.get_text(" ", strip=True))
+        self.assertIsNone(page.select_one("#health .js-domain-update"))
+        self.assertNotContains(response, "Refresh categorization to poll VirusTotal")
+
+    def test_active_domain_shows_disabled_virustotal_notice_until_enabled(self):
+        configuration = VirusTotalConfigurationFactory(enable=False)
+        response = self.client_auth.get(self.uri)
+        page = BeautifulSoup(response.content, "html.parser")
+
+        health_notice = page.select_one("#health .infrastructure-status-note-warning[role='note']")
+        self.assertIsNotNone(health_notice)
+        self.assertIn("The VirusTotal integration is disabled.", health_notice.get_text(" ", strip=True))
+        self.assertIsNone(page.select_one("#health .js-domain-update"))
+        self.assertIsNone(page.select_one("#details .infrastructure-status-note-danger"))
+
+        configuration.enable = True
+        configuration.save(update_fields=["enable"])
+        response = self.client_auth.get(self.uri)
+        page = BeautifulSoup(response.content, "html.parser")
+
+        self.assertIsNone(page.select_one("#health .infrastructure-status-note"))
+        self.assertIsNotNone(page.select_one("#health .js-domain-update"))
+
+    def test_expired_registration_hides_refresh_even_with_future_expiration(self):
+        VirusTotalConfigurationFactory(enable=True)
+        self.domain.expired = True
+        self.domain.save(update_fields=["expired"])
+        self.assertFalse(self.domain.expired_by_date())
+
+        response = self.client_auth.get(self.uri)
+        health = BeautifulSoup(response.content, "html.parser").select_one("#health")
+
+        self.assertIsNone(health.select_one(".js-domain-update"))
+        self.assertIn("This domain has expired.", health.get_text(" ", strip=True))
+
+    def test_health_tab_distinguishes_reserved_inventory_from_burned_health(self):
+        VirusTotalConfigurationFactory(enable=True)
+        self.domain.domain_status = DomainStatusFactory(domain_status="Reserved")
+        self.domain.health_status = HealthStatusFactory(health_status="Burned")
+        self.domain.save(update_fields=["domain_status", "health_status"])
+
+        response = self.client_auth.get(self.uri)
+        health = BeautifulSoup(response.content, "html.parser").select_one("#health")
+        fields = {field.dt.get_text(strip=True): field.dd for field in health.select(".detail-field")}
+
+        self.assertEqual(fields["Inventory status"].get_text(strip=True), "Reserved")
+        self.assertIsNotNone(fields["Inventory status"].select_one(".library-tag-neutral"))
+        self.assertEqual(fields["Health status"].get_text(strip=True), "Burned")
+        self.assertIsNotNone(health.select_one(".js-domain-update"))
+
+    def test_registrar_locked_domain_shows_locked_and_hides_checkout(self):
+        self.domain.domain_status = DomainStatusFactory(domain_status="Available")
+        self.domain.health_status = HealthStatusFactory(health_status="Healthy")
+        self.domain.registrar_locked = True
+        self.domain.save(update_fields=["domain_status", "health_status", "registrar_locked"])
+
+        response = self.client_auth.get(self.uri)
+        health = BeautifulSoup(response.content, "html.parser").select_one("#health")
+        fields = {field.dt.get_text(strip=True): field.dd for field in health.select(".detail-field")}
+        self.assertEqual(fields["Inventory status"].get_text(strip=True), "Locked")
+        self.assertEqual(fields["Health status"].get_text(strip=True), "Healthy")
+        self.assertNotContains(response, "Checkout Domain")
+
     def test_domain_description_preserves_empty_table_headers_and_cells(self):
         self.domain.description = (
             "<p></p><table><thead><tr><th>First</th><th></th><th>Last</th></tr></thead>"
@@ -788,6 +955,230 @@ class DomainUpdateViewTests(TestCase):
             reverse("shepherd:domain_detail", kwargs={"pk": self.domain.pk}),
         )
 
+    def test_editing_health_status_clears_virustotal_flag_and_preserves_explanation(self):
+        self.domain.health_status = HealthStatusFactory(health_status="Burned")
+        self.domain.virustotal_burned = True
+        explanation = "Vendor has assigned the domain an undesirable category: Phishing."
+        self.domain.burned_explanation = explanation
+        self.domain.save(update_fields=["health_status", "virustotal_burned", "burned_explanation"])
+        healthy = HealthStatusFactory(health_status="Healthy")
+
+        response = self.client_auth.post(
+            self.uri,
+            {
+                "name": self.domain.name,
+                "creation": self.domain.creation.isoformat(),
+                "expiration": self.domain.expiration.isoformat(),
+                "domain_status": self.domain.domain_status_id,
+                "whois_status": self.domain.whois_status_id,
+                "health_status": healthy.pk,
+            },
+        )
+
+        self.assertRedirects(response, reverse("shepherd:domain_detail", kwargs={"pk": self.domain.pk}))
+        self.domain.refresh_from_db()
+        self.assertEqual(self.domain.health_status, healthy)
+        self.assertFalse(self.domain.virustotal_burned)
+        self.assertEqual(self.domain.burned_explanation, explanation)
+
+    def test_domain_edit_preserves_lock_recorded_after_form_validation(self):
+        save = DomainForm.save
+
+        def sync_before_save(form):
+            Domain.objects.filter(pk=self.domain.pk).update(registrar_locked=True)
+            return save(form)
+
+        with patch.object(DomainForm, "save", autospec=True, side_effect=sync_before_save):
+            response = self.client_auth.post(
+                self.uri,
+                {
+                    "name": self.domain.name,
+                    "creation": self.domain.creation.isoformat(),
+                    "expiration": self.domain.expiration.isoformat(),
+                    "domain_status": self.domain.domain_status_id,
+                    "whois_status": self.domain.whois_status_id,
+                    "health_status": self.domain.health_status_id,
+                    "description": "Reviewed inventory",
+                    "registrar_locked_initial": "0",
+                },
+            )
+
+        self.assertRedirects(response, self.domain.get_absolute_url())
+        self.domain.refresh_from_db()
+        self.assertTrue(self.domain.registrar_locked)
+        self.assertIn("Reviewed inventory", self.domain.description)
+
+    def test_stale_lock_edit_preserves_checkout_inventory(self):
+        available = DomainStatusFactory(domain_status="Available")
+        unavailable = DomainStatusFactory(domain_status="Unavailable")
+        self.domain.domain_status = available
+        self.domain.save(update_fields=["domain_status"])
+        response = self.client_auth.get(self.uri)
+        self.assertContains(response, f'name="domain_status_initial" value="{available.pk}"')
+        Domain.objects.filter(pk=self.domain.pk).update(domain_status=unavailable)
+
+        data = {
+            "name": self.domain.name,
+            "creation": self.domain.creation.isoformat(),
+            "expiration": self.domain.expiration.isoformat(),
+            "domain_status": available.pk,
+            "domain_status_initial": available.pk,
+            "whois_status": self.domain.whois_status_id,
+            "health_status": self.domain.health_status_id,
+            "registrar_locked_initial": "0",
+            "registrar_locked": "on",
+        }
+        self.assertRedirects(self.client_auth.post(self.uri, data), self.domain.get_absolute_url())
+        self.domain.refresh_from_db()
+        self.assertTrue(self.domain.registrar_locked)
+        self.assertEqual(self.domain.domain_status, unavailable)
+
+        reserved = DomainStatusFactory(domain_status="Reserved")
+        data.update(domain_status=reserved.pk, domain_status_initial=unavailable.pk)
+        self.assertRedirects(self.client_auth.post(self.uri, data), self.domain.get_absolute_url())
+        self.domain.refresh_from_db()
+        self.assertEqual(self.domain.domain_status, reserved)
+
+    def test_current_checkout_locks_inventory_status_but_allows_other_edits(self):
+        available = DomainStatusFactory(domain_status="Available")
+        unavailable = DomainStatusFactory(domain_status="Unavailable")
+        self.domain.domain_status = unavailable
+        self.domain.save(update_fields=["domain_status"])
+        HistoryFactory(domain=self.domain, end_date=date.today() + timedelta(days=1))
+
+        response = self.client_auth.get(self.uri)
+        self.assertTrue(response.context["form"].fields["domain_status"].disabled)
+
+        response = self.client_auth.post(
+            self.uri,
+            {
+                "name": self.domain.name,
+                "creation": self.domain.creation.isoformat(),
+                "expiration": self.domain.expiration.isoformat(),
+                "domain_status": available.pk,
+                "domain_status_initial": unavailable.pk,
+                "whois_status": self.domain.whois_status_id,
+                "health_status": self.domain.health_status_id,
+                "description": "Updated during checkout",
+            },
+        )
+        self.assertRedirects(response, self.domain.get_absolute_url())
+        self.domain.refresh_from_db()
+        self.assertEqual(self.domain.domain_status, unavailable)
+        self.assertIn("Updated during checkout", self.domain.description)
+
+    def test_stale_inventory_edit_preserves_new_virustotal_burn(self):
+        initial_revision = self.domain.virustotal_review_revision
+        response = self.client_auth.get(self.uri)
+        self.assertContains(response, f'name="review_revision_initial" value="{initial_revision}"')
+        burned = HealthStatusFactory(health_status="Burned")
+        Domain.objects.filter(pk=self.domain.pk).update(
+            health_status=burned, virustotal_burned=True, last_health_check=date.today(),
+            virustotal_review_revision=initial_revision + 1,
+        )
+
+        response = self.client_auth.post(self.uri, {
+            "name": self.domain.name,
+            "creation": self.domain.creation.isoformat(),
+            "expiration": self.domain.expiration.isoformat(),
+            "domain_status": DomainStatusFactory(domain_status="Reserved").pk,
+            "whois_status": self.domain.whois_status_id,
+            "health_status": self.domain.health_status_id,
+            "review_revision_initial": initial_revision,
+        })
+
+        self.assertContains(response, "VirusTotal reviewed this domain while you were editing it.")
+        self.domain.refresh_from_db()
+        self.assertTrue(self.domain.burned_by_virustotal)
+        self.assertEqual(self.domain.last_health_check, date.today())
+
+    def test_domain_edit_can_clear_registrar_lock(self):
+        self.domain.registrar_locked = True
+        self.domain.last_health_check = date.today()
+        self.domain.save(update_fields=["registrar_locked", "last_health_check"])
+
+        response = self.client_auth.get(self.uri)
+        soup = BeautifulSoup(response.content, "html.parser")
+        toggles = soup.select("#tab-pane-health .resource-toggle-grid-two .form-switch input")
+        self.assertEqual([toggle["name"] for toggle in toggles], ["registrar_locked", "virustotal_recovery"])
+        self.assertContains(response, 'name="registrar_locked_initial" value="1"')
+
+        response = self.client_auth.post(
+            self.uri,
+            {
+                "name": self.domain.name,
+                "creation": self.domain.creation.isoformat(),
+                "expiration": self.domain.expiration.isoformat(),
+                "domain_status": self.domain.domain_status_id,
+                "whois_status": self.domain.whois_status_id,
+                "health_status": self.domain.health_status_id,
+                "registrar_locked_initial": "1",
+            },
+        )
+
+        self.assertRedirects(response, self.domain.get_absolute_url())
+        self.domain.refresh_from_db()
+        self.assertFalse(self.domain.registrar_locked)
+        self.assertEqual(self.domain.last_health_check, date.today())
+
+    def test_recovery_checkbox_defaults_to_automatic_for_virustotal_burn_and_can_be_cleared(self):
+        burned = HealthStatusFactory(health_status="Burned")
+        self.domain.health_status = burned
+        self.domain.save(update_fields=["health_status"])
+        response = self.client_auth.get(self.uri)
+        self.assertFalse(response.context["form"]["virustotal_recovery"].value())
+
+        self.domain.virustotal_burned = True
+        self.domain.virustotal_recovery = True
+        self.domain.save(update_fields=["virustotal_burned", "virustotal_recovery"])
+        response = self.client_auth.get(self.uri)
+        self.assertTrue(response.context["form"]["virustotal_recovery"].value())
+        self.assertContains(response, 'type="checkbox" name="virustotal_recovery"')
+
+        response = self.client_auth.post(
+            self.uri,
+            {
+                "name": self.domain.name,
+                "creation": self.domain.creation.isoformat(),
+                "expiration": self.domain.expiration.isoformat(),
+                "domain_status": self.domain.domain_status_id,
+                "whois_status": self.domain.whois_status_id,
+                "health_status": burned.pk,
+                "virustotal_recovery_present": "1",
+            },
+        )
+
+        self.assertRedirects(response, reverse("shepherd:domain_detail", kwargs={"pk": self.domain.pk}))
+        self.domain.refresh_from_db()
+        self.assertTrue(self.domain.burned_by_virustotal)
+        self.assertFalse(self.domain.can_recover_with_virustotal)
+
+    def test_editing_domain_sets_expiration_and_saves_questionable_explanation(self):
+        questionable = HealthStatusFactory(health_status="Questionable")
+        inventory_status = self.domain.domain_status
+        explanation = "Flagged during an assessment."
+        data = {
+            "name": self.domain.name,
+            "creation": (date.today() - timedelta(days=400)).isoformat(),
+            "domain_status": inventory_status.pk,
+            "whois_status": self.domain.whois_status_id,
+            "health_status": questionable.pk,
+            "burned_explanation": explanation,
+            "virustotal_recovery": "on",
+            "virustotal_recovery_present": "1",
+        }
+        for delta, expired in ((-1, True), (365, False)):
+            data["expiration"] = (date.today() + timedelta(days=delta)).isoformat()
+            response = self.client_auth.post(self.uri, data)
+
+            self.assertRedirects(response, reverse("shepherd:domain_detail", kwargs={"pk": self.domain.pk}))
+            self.domain.refresh_from_db()
+            self.assertEqual(self.domain.expired, expired)
+            self.assertEqual(self.domain.domain_status, inventory_status)
+            self.assertEqual(self.domain.health_status, questionable)
+            self.assertEqual(self.domain.burned_explanation, explanation)
+            self.assertTrue(self.domain.virustotal_recovery)
+
 
 class DomainDeleteViewTests(TestCase):
     """Collection of tests for :view:`shepherd.DomainDelete`."""
@@ -858,6 +1249,33 @@ class BurnViewTests(TestCase):
         response = self.client_auth.get(self.uri)
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, "shepherd/burn.html")
+        self.assertFalse(response.context["form"]["virustotal_recovery"].value())
+        self.assertContains(response, 'type="checkbox" name="virustotal_recovery"')
+
+    def test_manual_burn_replaces_virustotal_ownership(self):
+        burned = HealthStatusFactory(health_status="Burned")
+        inventory_status = self.domain.domain_status
+        reason = "Vendor has assigned the domain an undesirable category: Phishing."
+        self.domain.health_status = burned
+        self.domain.burned_explanation = reason
+        self.domain.virustotal_burned = True
+        self.domain.save(update_fields=("health_status", "virustotal_burned", "burned_explanation"))
+
+        response = self.client_auth.post(
+            self.uri,
+            {
+                "burned_explanation": "Operator confirmed exposure.",
+                "virustotal_recovery": "on",
+            },
+        )
+
+        self.assertRedirects(response, reverse("shepherd:domain_detail", kwargs={"pk": self.domain.pk}) + "#health")
+        self.domain.refresh_from_db()
+        self.assertEqual(self.domain.domain_status, inventory_status)
+        self.assertEqual(self.domain.health_status, burned)
+        self.assertEqual(self.domain.burned_explanation, "Operator confirmed exposure.")
+        self.assertFalse(self.domain.virustotal_burned)
+        self.assertTrue(self.domain.virustotal_recovery)
 
     def test_custom_context_exists(self):
         response = self.client_auth.get(self.uri)
@@ -871,6 +1289,27 @@ class BurnViewTests(TestCase):
         )
         self.assertEqual(response.context["domain_instance"], self.domain)
         self.assertEqual(response.context["domain_name"], self.domain.name)
+
+
+class DomainImportTests(TestCase):
+    def test_inventory_status_only_applies_to_new_domains(self):
+        unavailable = DomainStatusFactory(domain_status="Unavailable")
+        DomainStatusFactory(domain_status="Reserved")
+        domain = DomainFactory(domain_status=unavailable)
+        creation, expiration = domain.creation.isoformat(), domain.expiration.isoformat()
+        health, whois = domain.health_status.health_status, domain.whois_status.whois_status
+        data = Dataset(
+            (domain.pk, domain.name, "Available", "Updated registrar", creation, expiration, health, whois),
+            ("", "new-import.example.com", "Reserved", "New registrar", creation, expiration, health, whois),
+            headers=["id", "name", "domain_status", "registrar", "creation", "expiration", "health_status", "whois_status"],
+        )
+
+        DomainResource().import_data(data, raise_errors=True)
+
+        domain.refresh_from_db()
+        self.assertEqual(domain.domain_status, unavailable)
+        self.assertEqual(domain.registrar, "Updated registrar")
+        self.assertEqual(Domain.objects.get(name="new-import.example.com").domain_status.domain_status, "Reserved")
 
 
 class DomainExportViewTests(TestCase):
@@ -926,6 +1365,17 @@ class HistoryCreateViewTests(TestCase):
     def test_view_uri_exists_at_desired_location(self):
         response = self.client_mgr.get(self.uri)
         self.assertEqual(response.status_code, 200)
+
+    def test_past_expiration_blocks_checkout_without_a_stored_expired_flag(self):
+        self.domain.expiration = date.today() - timedelta(days=1)
+        self.domain.auto_renew = True
+        self.domain.expired = False
+        self.domain.save(update_fields=["expiration", "auto_renew", "expired"])
+
+        response = self.client_mgr.get(self.uri)
+        self.assertContains(response, "Domain expired.")
+        self.assertNotContains(response, "expires within the next 30 days")
+        self.assertNotContains(response, 'id="checkout-form"')
 
     def test_view_requires_login_and_permissions(self):
         response = self.client.get(self.uri)
@@ -1005,8 +1455,7 @@ class HistoryUpdateViewTests(TestCase):
         )
         self.assertEqual(response.context["domain_name"], self.entry.domain.name.upper())
 
-    def test_operator_preserved_after_update(self):
-        """Test that the operator field is preserved (not set to null) after an update."""
+    def test_domain_and_operator_preserved_after_update(self):
         # Ensure the entry's project belongs to the same client for form validation
         self.entry.project.client = self.entry.client
         self.entry.project.save()
@@ -1017,7 +1466,7 @@ class HistoryUpdateViewTests(TestCase):
 
         # Prepare form data for update - update the description field
         data = {
-            "domain": self.entry.domain.pk,
+            "domain": DomainFactory(registrar_locked=True).pk,
             "client": self.entry.client.pk,
             "project": self.entry.project.pk,
             "start_date": self.entry.start_date.strftime("%Y-%m-%d"),
@@ -1031,7 +1480,9 @@ class HistoryUpdateViewTests(TestCase):
         self.assertEqual(response.status_code, 302)
 
         # Refresh the entry from the database
+        original_domain_id = self.entry.domain_id
         self.entry.refresh_from_db()
+        self.assertEqual(self.entry.domain_id, original_domain_id)
 
         # Verify operator is still the original value
         self.assertIsNotNone(self.entry.operator, "Operator should not be null after update")
@@ -1114,7 +1565,7 @@ class DomainReleaseViewTests(TestCase):
             end_date=cls.end_date,
         )
         ProjectAssignmentFactory(project=cls.checkout.project, operator=cls.user)
-        cls.other_user_checkout = HistoryFactory(domain=cls.domain, start_date=cls.start_date, end_date=cls.end_date)
+        cls.other_user_checkout = HistoryFactory(start_date=cls.start_date, end_date=cls.end_date)
 
         cls.uri = reverse("shepherd:ajax_domain_release", kwargs={"pk": cls.checkout.id})
         cls.failure_uri = reverse("shepherd:ajax_domain_release", kwargs={"pk": cls.other_user_checkout.id})
@@ -1123,14 +1574,6 @@ class DomainReleaseViewTests(TestCase):
         self.client = Client()
         self.client_auth = Client()
         self.assertTrue(self.client_auth.login(username=self.user.username, password=PASSWORD))
-
-    def tearDown(self):
-        self.domain.domain_status = self.unavailable_status
-        self.domain.save()
-        self.checkout.end_date = self.end_date
-        self.checkout.save()
-        self.checkout.refresh_from_db()
-        self.domain.refresh_from_db()
 
     def test_view_uri_exists_at_desired_location(self):
         response = self.client_auth.post(self.uri)
@@ -1158,6 +1601,40 @@ class DomainReleaseViewTests(TestCase):
         self.assertJSONEqual(force_str(response.content), data)
         self.assertNotEqual(self.domain.domain_status, self.available_status)
         self.assertEqual(self.checkout.end_date, self.end_date)
+
+    def test_releasing_old_checkout_preserves_newer_checkout(self):
+        self.assertEqual(self.client_auth.post(self.uri).status_code, 200)
+        current = HistoryFactory(domain=self.domain, operator=self.user, end_date=self.end_date)
+        Domain.objects.filter(pk=self.domain.pk).update(domain_status=self.unavailable_status)
+
+        response = self.client_auth.post(self.uri)
+
+        self.assertEqual(response.status_code, 409)
+        self.domain.refresh_from_db()
+        current.refresh_from_db()
+        self.assertEqual(self.domain.domain_status, self.unavailable_status)
+        self.assertEqual(current.end_date, self.end_date)
+
+    def test_future_checkout_must_be_deleted_to_cancel_it(self):
+        self.checkout.start_date = date.today() + timedelta(days=2)
+        self.checkout.save(update_fields=["start_date"])
+        cancel_url = reverse("shepherd:history_delete", kwargs={"pk": self.checkout.pk})
+        assets = self.client_auth.get(reverse("shepherd:user_assets"))
+        self.assertContains(assets, f'href="{cancel_url}"')
+        self.assertNotContains(assets, f'release-asset-url="{self.uri}"')
+
+        release = self.client_auth.post(self.uri)
+        self.assertEqual(release.status_code, 409)
+        self.assertEqual(release.json()["message"], "Delete this checkout to cancel it before it starts.")
+        self.checkout.refresh_from_db()
+        self.domain.refresh_from_db()
+        self.assertEqual(self.checkout.end_date, self.end_date)
+        self.assertEqual(self.domain.domain_status, self.unavailable_status)
+
+        self.assertEqual(self.client_auth.post(cancel_url).status_code, 302)
+        self.domain.refresh_from_db()
+        self.assertEqual(self.domain.domain_status, self.available_status)
+        self.assertFalse(self.domain.history_set.exists())
 
 
 # Tests related to :model:`shepherd.StaticServer`

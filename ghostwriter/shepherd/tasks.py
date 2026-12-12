@@ -235,7 +235,7 @@ def release_domains(no_action=False):
                             err,
                         )
                 domain.domain_status = DomainStatus.objects.get(domain_status="Available")
-                domain.save()
+                domain.save(update_fields=["domain_status"])
                 domain_updates[domain.id]["change"] = "released"
 
             # Handle DNS record resets
@@ -340,152 +340,129 @@ def release_servers(no_action=False):
 
 def check_domains(domain_id=None):
     """
-    Initiate a check of all :model:`shepherd.Domain` and update the ``domain_status`` values.
+    Check active domains with VirusTotal and reconsider burns recorded by the integration.
 
     **Parameters**
 
     ``domain_id``
         Individual domain's primary key to update only that domain (Default: None)
     """
+    return _check_domains(domain_id, retry_review_conflicts=True)
+
+
+def _check_domains(domain_id, *, retry_review_conflicts):
     domain_updates = {"errors": {}}
 
     # Fetch Slack configuration information
     slack = SlackNotification()
 
-    # Get target domain(s) from the database or the target ``domain``
-    domain_list = []
-    sleep_time_override = None
+    domains = Domain.objects.select_related("domain_status", "health_status")
     if domain_id:
         try:
-            domain_queryset = Domain.objects.get(pk=domain_id)
-            domain_list.append(domain_queryset)
-            logger.info("Checking only one domain, so disabling sleep time for VirusTotal")
-            sleep_time_override = 0
+            domain = domains.get(pk=domain_id)
+            if domain.is_expired():
+                return domain_updates
+            domain_list = [domain]
         except Domain.DoesNotExist:
-            domain_updates[domain_id] = {}
-            domain_updates[domain_id]["change"] = "error"
-            domain_updates["errors"][domain_id] = {}
+            domain_updates[domain_id] = {"change": "error"}
             domain_updates["errors"][domain_id] = f"Requested domain ID, {domain_id}, does not exist"
             logger.exception("Requested domain ID, %s, does not exist", domain_id)
             return domain_updates
     else:
-        # Only fetch domains that are not expired or already burned
-        domain_queryset = Domain.objects.filter(
-            ~Q(domain_status=DomainStatus.objects.get(domain_status="Expired"))
-            & ~Q(health_status=HealthStatus.objects.get(health_status="Burned"))
-        )
-        for result in domain_queryset:
-            domain_list.append(result)
+        domain_list = list(domains.active())
 
-    # Execute ``DomainReview`` to check categories
-    domain_review = DomainReview(domain_queryset=domain_list, sleep_time_override=sleep_time_override)
-    lab_results = domain_review.check_domain_status()
-
-    # Update the domains as needed
-    for k, v in lab_results.items():
-        domain_qs = v["domain_qs"]
-        change = "no action"
-        domain_updates[k] = {}
-        domain_updates[k]["domain"] = v["domain"]
-        if "error" in v:
-            domain_updates[k]["change"] = "error"
-            domain_updates["errors"][v["domain"]] = v["error"]
+    lab_results = DomainReview(domain_list).check_domain_status()
+    for pk, review in lab_results.items():
+        domain = review["domain"]
+        result = domain_updates[pk] = {"domain": domain.name}
+        if "error" in review:
+            result["change"] = "error"
+            domain_updates["errors"][domain.name] = review["error"]
             continue
-        if "vt_results" in lab_results[k]:
-            domain_updates[k]["vt_results"] = lab_results[k]["vt_results"]
+
+        report = result["vt_results"] = review["vt_results"]
         try:
-            # Flip status if a domain has been flagged as burned
-            if lab_results[k]["burned"]:
-                domain_qs.health_status = HealthStatus.objects.get(health_status="Burned")
-                change = "burned"
-                pretty_categories = []
-                if lab_results[k]["categories"]:
-                    for vendor, category in lab_results[k]["categories"].items():
-                        pretty_categories.append(f"{vendor}: {category}")
+            categories = report.get("categories") or {}
+            categorization = categories or {"VirusTotal": "Uncategorized"}
+            fields = {
+                "categorization": categorization,
+                "virustotal_tags": report.get("tags") or [],
+                "last_health_check": datetime.now(),
+                "virustotal_review_revision": domain.virustotal_review_revision + 1,
+            }
+            change = "categories updated" if categorization != domain.categorization else "no action"
+            health_burned = getattr(domain.health_status, "health_status", None) == "Burned"
+            virustotal_burned = domain.burned_by_virustotal
+            findings = review["burned_explanation"]
+            if findings and (virustotal_burned or not health_burned):
+                explanation = "\n".join(findings)
+                fields["virustotal_burned"] = True
+                fields["burned_explanation"] = explanation
+                if not health_burned:
+                    fields["health_status"] = HealthStatus.objects.get(health_status="Burned")
+                    fields["virustotal_recovery"] = True
+                    change = "burned"
+                elif explanation != domain.burned_explanation:
+                    change = "burn reason updated"
+            elif not findings and domain.can_recover_with_virustotal:
+                if review["has_clean_scanner_verdict"]:
+                    fields["health_status"] = HealthStatus.objects.get(health_status="Healthy")
+                    fields["virustotal_burned"] = False
+                    if virustotal_burned:
+                        fields["burned_explanation"] = ""
+                    change = "restored to healthy"
                 else:
-                    pretty_categories.append("Uncategorized")
+                    change = "recheck inconclusive"
 
-                scanners = "N/A"
-                if lab_results[k]["scanners"]:
-                    scanners = "\n".join(lab_results[k]["scanners"])
+            # A completed review or intervening domain change invalidates this result.
+            updated = Domain.objects.filter(
+                pk=pk,
+                name=domain.name,
+                expiration=domain.expiration,
+                auto_renew=domain.auto_renew,
+                expired=domain.expired,
+                domain_status_id=domain.domain_status_id,
+                health_status_id=domain.health_status_id,
+                burned_explanation=domain.burned_explanation,
+                virustotal_burned=domain.virustotal_burned,
+                virustotal_recovery=domain.virustotal_recovery,
+                virustotal_review_revision=domain.virustotal_review_revision,
+            ).update(**fields)
+            if not updated:
+                result["change"] = "domain changed during recheck"
+                if findings and retry_review_conflicts and domains.filter(
+                    pk=pk, name=domain.name, virustotal_review_revision__gt=domain.virustotal_review_revision
+                ).exists():
+                    retry = _check_domains(pk, retry_review_conflicts=False)
+                    domain_updates.update({key: value for key, value in retry.items() if key != "errors"})
+                    domain_updates["errors"].update(retry["errors"])
+                continue
 
-                if slack.enabled:
-                    blocks = slack.craft_burned_msg(
-                        v["domain"],
-                        "\n".join(pretty_categories),
-                        scanners,
-                        lab_results[k]["burned_explanation"],
-                    )
-                    if slack.enabled:
-                        err = slack.send_msg(
-                            message=f"Domain burned: {v['domain']}",
-                            blocks=blocks,
-                        )
-                        if err:
-                            logger.warning(
-                                "Attempt to send a Slack notification returned an error: %s",
-                                err,
-                            )
-
-                    # Check if the domain is checked-out and send a message to that project channel
-                    try:
-                        latest_checkout = History.objects.filter(domain=domain_qs).latest("end_date")
-                        if (
-                            latest_checkout.end_date >= date.today()
-                            and latest_checkout.project.slack_channel
-                            and slack.enabled
-                        ):
-                            err = slack.send_msg(
-                                message=f"Domain burned: {v['domain']}",
-                                channel=latest_checkout.project.slack_channel,
-                                blocks=blocks,
-                            )
-                            if err:
-                                logger.warning(
-                                    "Attempt to send a Slack notification returned an error: %s",
-                                    err,
-                                )
-                    except History.DoesNotExist:
-                        logger.debug("No checkout history exists for burned domain %s.", v["domain"], exc_info=True)
-            # If the domain isn't marked as burned, check for any informational warnings
-            else:
-                if lab_results[k]["warnings"]["total"] > 0:
-                    logger.info("Domain is not burned but there are warnings, so preparing notification")
-                    blocks = slack.craft_warning_msg(
-                        v["domain"],
-                        "VirusTotal Submission",
-                        lab_results[k]["warnings"]["messages"],
-                    )
-                    if slack.enabled:
-                        err = slack.send_msg(
-                            message=f"Domain event warning for {v['domain']}",
-                            blocks=blocks,
-                        )
-                        if err:
-                            logger.warning(
-                                "Attempt to send a Slack notification returned an error: %s",
-                                err,
-                            )
-            # Update other fields for the domain object
-            if lab_results[k]["burned"] and "burned_explanation" in lab_results[k]:
-                if lab_results[k]["burned_explanation"]:
-                    domain_qs.burned_explanation = "\n".join(lab_results[k]["burned_explanation"])
-            if lab_results[k]["categories"] != domain_qs.categorization:
-                change = "categories updated"
-            if lab_results[k]["categories"]:
-                # Save the JSON data to the JSONField with no alteration (e.g., ``json.dumps()``)
-                domain_qs.categorization = lab_results[k]["categories"]
-            else:
-                domain_qs.categorization = {"VirusTotal": "Uncategorized"}
-            domain_qs.last_health_check = datetime.now()
-            domain_qs.save()
-            domain_updates[k]["change"] = change
+            if change == "burned" and slack.enabled:
+                blocks = slack.craft_burned_msg(
+                    domain.name,
+                    "\n".join(f"{vendor}: {category}" for vendor, category in categories.items()) or "Uncategorized",
+                    "\n".join(review["scanners"]) or "N/A",
+                    findings,
+                )
+                latest_checkout = (
+                    History.objects.filter(domain=domain, end_date__gte=date.today())
+                    .select_related("project")
+                    .order_by("-end_date")
+                    .first()
+                )
+                channels = [None]
+                if latest_checkout and latest_checkout.project and latest_checkout.project.slack_channel:
+                    channels.append(latest_checkout.project.slack_channel)
+                for channel in channels:
+                    err = slack.send_msg(message=f"Domain burned: {domain.name}", channel=channel, blocks=blocks)
+                    if err:
+                        logger.warning("Attempt to send a Slack notification returned an error: %s", err)
+            result["change"] = change
         except Exception:
-            trace = traceback.format_exc()
-            domain_updates[k]["change"] = "error"
-            domain_updates["errors"][v["domain"]] = {}
-            domain_updates["errors"][v["domain"]] = trace
-            logger.exception('Error updating "%s"', v["domain"])
+            result["change"] = "error"
+            domain_updates["errors"][domain.name] = traceback.format_exc()
+            logger.exception('Error updating "%s"', domain.name)
 
     return domain_updates
 
@@ -507,6 +484,8 @@ def update_dns(domain=None):
     # Get the target domain(s) from the database
     if domain:
         domain_queryset = Domain.objects.get(pk=domain)
+        if domain_queryset.is_expired():
+            return domain_updates
         domain_list.append(domain_queryset)
         logger.info(
             "Starting DNS record update for an individual domain %s at %s",
@@ -515,7 +494,7 @@ def update_dns(domain=None):
         )
     else:
         logger.info("Starting mass DNS record update at %s", datetime.now())
-        domain_queryset = Domain.objects.filter(~Q(domain_status=DomainStatus.objects.get(domain_status="Expired")))
+        domain_queryset = Domain.objects.active()
         for result in domain_queryset:
             domain_list.append(result)
 
@@ -580,7 +559,7 @@ def update_dns(domain=None):
                 # Look-up the individual domain and save the new record string
                 domain_instance = Domain.objects.get(name=d.name)
                 domain_instance.dns = dns_records_dict
-                domain_instance.save()
+                domain_instance.save(update_fields=["dns"])
                 domain_updates[d.id]["result"] = "updated"
             except Exception:
                 trace = traceback.format_exc()
@@ -766,10 +745,6 @@ def fetch_namecheap_domains():
     if domains_list:
         # Get the current list of Namecheap domains in the library
         domain_queryset = Domain.objects.filter(registrar="Namecheap")
-        expired_status = DomainStatus.objects.get(domain_status="Expired")
-        burned_status = DomainStatus.objects.get(domain_status="Burned")
-        available_status = DomainStatus.objects.get(domain_status="Available")
-        health_burned_status = HealthStatus.objects.get(health_status="Burned")
         for domain in domain_queryset:
             # Check if a domain in the library is _not_ in the Namecheap response
             if not any(d["Name"] == domain.name for d in domains_list):
@@ -784,17 +759,10 @@ def fetch_namecheap_domains():
                     domain_changes["updates"][domain.id] = {}
                     domain_changes["updates"][domain.id]["domain"] = domain.name
                     domain_changes["updates"][domain.id]["change"] = "expired"
-                    entry = {}
                     domain.expired = True
                     domain.auto_renew = False
-                    domain.domain_status = expired_status
-                    # If the domain expiration date is in the future, adjust it
-                    if domain.expiration >= date.today():
-                        domain.expiration = domain.expiration - timedelta(days=365)
                     try:
-                        for attr, value in entry.items():
-                            setattr(domain, attr, value)
-                        domain.save()
+                        domain.save(update_fields=["expired", "auto_renew"])
                     except Exception:
                         trace = traceback.format_exc()
                         domain_changes["errors"][
@@ -808,31 +776,17 @@ def fetch_namecheap_domains():
                         domain=domain,
                         note="Automatically set to Expired because the domain did not appear in Namecheap during a sync.",
                     )
-            # Catch domains that were marked as expired but are now back in the Namecheap data
-            else:
-                if domain.expired:
-                    logger.info("Domain %s is marked as expired but is now back in the Namecheap data", domain.name)
-                    domain_changes["updates"][domain.id] = {}
-                    domain_changes["updates"][domain.id]["domain"] = domain.name
-                    domain_changes["updates"][domain.id]["change"] = "renewed"
-                    domain.expired = False
-                    if domain.domain_status == expired_status:
-                        domain.domain_status = available_status
-                    domain.save()
-
         # Now, loop over every domain returned by Namecheap
         for domain in domains_list:
             logger.info("Domain %s is now being processed", domain["Name"])
 
             # Prepare domain attributes for Domain model
-            entry = {"name": domain["Name"], "registrar": "Namecheap"}
+            entry = {"name": domain["Name"], "registrar": "Namecheap", "expired": domain["IsExpired"] == "true"}
 
             # Set the WHOIS status based on WhoisGuard
             if domain["IsExpired"] == "true":
-                entry["expired"] = True
                 # Expired domains have WhoisGuard set to ``NOTPRESENT``
                 entry["whois_status"] = WhoisStatus.objects.get(pk=2)
-                entry["domain_status"] = expired_status
             else:
                 if domain["WhoisGuard"].lower() == "notpresent":
                     entry["whois_status"] = WhoisStatus.objects.get(pk=2)
@@ -849,16 +803,9 @@ def fetch_namecheap_domains():
                         )
                         entry["whois_status"] = WhoisStatus.objects.get(pk=3)
 
-            # Check if the domain is locked - locked generally means it's burned
-            newly_burned = False
-            if domain["IsLocked"] == "true":
-                logger.warning("Domain %s is marked as LOCKED by Namecheap", domain["Name"])
-                newly_burned = True
-                entry["health_status"] = health_burned_status
-                entry["domain_status"] = burned_status
-                entry[
-                    "burned_explanation"
-                ] = "<p>Namecheap has locked the domain. This is usually the result of a legal complaint related to phishing/malicious activities.</p>"
+            lock_state = domain.get("IsLocked")
+            if lock_state in ("true", "false"):
+                entry["registrar_locked"] = lock_state == "true"
 
             # Set AutoRenew status
             # Ignore Namecheap's `AutoRenew` value if the domain is expired (both can be true)
@@ -874,25 +821,12 @@ def fetch_namecheap_domains():
 
             # Update or create the domain record with assigned attrs
             try:
-                instance, created = Domain.objects.update_or_create(name=domain.get("Name"), defaults=entry)
-                for attr, value in entry.items():
-                    setattr(instance, attr, value)
-
-                logger.debug("Domain %s is being saved with this data: %s", domain["Name"], entry)
-                instance.save()
-
-                # Add entry to domain change tracking dict
-                domain_changes["updates"][instance.id] = {}
-                domain_changes["updates"][instance.id]["domain"] = domain["Name"]
-                if created and domain["IsLocked"] == "true":
-                    domain_changes["updates"][instance.id]["change"] = "created & burned"
-                elif created:
-                    domain_changes["updates"][instance.id]["change"] = "created"
-                else:
-                    if newly_burned:
-                        domain_changes["updates"][instance.id]["change"] = "burned"
-                    else:
-                        domain_changes["updates"][instance.id]["change"] = "updated"
+                instance, created = Domain.objects.update_or_create(name=entry["name"], defaults=entry)
+                logger.debug("Saved Namecheap domain %s", instance)
+                domain_changes["updates"][instance.id] = {
+                    "domain": domain["Name"],
+                    "change": "created" if created else "updated",
+                }
             except Exception:
                 trace = traceback.format_exc()
                 logger.exception(
@@ -1142,32 +1076,24 @@ def check_expiration():
     Update expiration status for all :model:`shepherd.Domain`.
     """
     domain_changes = {"errors": {}, "updates": {}}
-    expired_status = DomainStatus.objects.get(domain_status="Expired")
-    domain_queryset = Domain.objects.filter(~Q(domain_status=expired_status))
+    domain_queryset = Domain.objects.filter(expired=False)
     for domain in domain_queryset:
         logger.info("Checking expiration status of %s", domain)
-        domain_changes["updates"][domain.id] = {}
-        domain_changes["updates"][domain.id]["change"] = "no change"
-        if domain.expiration <= date.today():
-            domain_changes["updates"][domain.id]["domain"] = domain.name
-            # If the domain is set to auto-renew, update the expiration date
-            if domain.auto_renew:
-                logger.info("Adding one year to %s's expiration date", domain.name)
-                domain_changes["updates"][domain.id]["change"] = "auto-renewed"
-                domain.expiration = domain.expiration + timedelta(days=365)
-                domain.expired = False
-                domain.save()
-            # Otherwise, mark the domain as expired
-            else:
-                logger.info(
-                    "Expiring domain %s due to expiration date, %s",
-                    domain.name,
-                    domain.expiration,
-                )
-                domain_changes["updates"][domain.id]["change"] = "expired"
-                domain.expired = True
-                domain.domain_status = expired_status
-                domain.save()
+        result = domain_changes["updates"][domain.id] = {"change": "no change"}
+        if domain.expiration <= date.today() and domain.auto_renew:
+            fields = {"expiration": domain.expiration + timedelta(days=365)}
+            change = "auto-renewed"
+        elif domain.expired_by_date():
+            fields = {"expired": True}
+            change = "expired"
+        else:
+            continue
+
+        updated = Domain.objects.filter(
+            pk=domain.pk, expiration=domain.expiration, auto_renew=domain.auto_renew, expired=False
+        ).update(**fields)
+        result.update(domain=domain.name, change=change if updated else "domain changed during expiration check")
+        logger.info("Domain %s expiration check: %s", domain.name, result["change"])
 
     logger.info("Domain expiration update completed at %s", datetime.now())
     return domain_changes

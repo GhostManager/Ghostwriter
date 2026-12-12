@@ -232,7 +232,11 @@ class DomainModelTests(TestCase):
 
             domain.auto_renew = True
             domain.save()
-            self.assertEqual(False, domain.is_expired())
+            self.assertTrue(domain.is_expired())
+            self.assertFalse(domain.should_mark_expired())
+            self.assertFalse(domain.is_expiring_soon())
+            self.assertFalse(domain.may_expire_soon())
+            self.assertTrue(DomainFactory._meta.model.objects.expired().filter(pk=domain.pk).exists())
 
             domain.expiration = date.today() + timedelta(days=1)
             domain.save()

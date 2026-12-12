@@ -1,5 +1,8 @@
 """This contains all the ``import_export`` model resources used by the Shepherd application."""
 
+# Django Imports
+from django.db import transaction
+
 # 3rd Party Libraries
 from import_export import resources
 from import_export.fields import Field
@@ -44,10 +47,28 @@ class DomainResource(resources.ModelResource):
     def before_import_row(self, row, **kwargs):
         taggit_before_import_row(row)
 
+    def import_field(self, field, instance, row, is_m2m=False, **kwargs):
+        if field.attribute == "domain_status" and not instance._state.adding:
+            return
+        super().import_field(field, instance, row, is_m2m, **kwargs)
+
+    @transaction.atomic
+    def do_instance_save(self, instance, is_create):
+        if not is_create:
+            instance.refresh_from_db(fields=["domain_status"], from_queryset=Domain.objects.select_for_update())
+        super().do_instance_save(instance, is_create)
+
     class Meta:
         model = Domain
         skip_unchanged = False
-        exclude = ("last_used_by", "last_health_check", "vt_permalink")
+        exclude = (
+            "last_used_by",
+            "last_health_check",
+            "vt_permalink",
+            "virustotal_burned",
+            "virustotal_recovery",
+            "virustotal_review_revision",
+        )
 
         export_order = (
             "id",

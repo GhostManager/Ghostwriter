@@ -135,6 +135,7 @@ select_permissions:
         - name
         - description
         - registrar
+        - registrar_locked
         - reset_dns
         - vt_permalink
         - whois_status_id
@@ -167,6 +168,7 @@ update_permissions:
         - name
         - description
         - registrar
+        - registrar_locked
         - reset_dns
         - vt_permalink
         - whois_status_id
@@ -190,6 +192,7 @@ update_permissions:
         - name
         - description
         - registrar
+        - registrar_locked
         - reset_dns
         - vt_permalink
         - whois_status_id
@@ -205,7 +208,8 @@ event_triggers:
         columns: '*'
       update:
         columns:
-          - domain_status_id
+          - auto_renew
+          - expiration
           - name
     retry_conf:
       interval_sec: 10

@@ -5,11 +5,33 @@ description: "Performing health checkups on domain names"
 
 ## Domain Health Checks
 
-Ghostwriter grades a domain's health as **Healthy** or **Burned**. Health is based on domain categorization and VirusTotal information.
+Inventory status tracks availability. **Available** domains can be checked out, **Reserved** domains are held for review or future use, and **Unavailable** domains are checked out. The library hides expired registrations by default. Turn off **Hide expired domains** to include them.
+
+Health is tracked separately as **Healthy**, **Questionable**, or **Burned**. Use **Edit Domain → Health** to record why a domain is Questionable or Burned. **Mark Burned** records a manual burn and its reason without changing inventory availability.
 
 ### Categorization Health
 
 Domain categories are pulled from VirusTotal, which pulls categorization information from multiple sources. See the VirusTotal configuration for more information.
+
+The domain's health panel shows tags reported by VirusTotal, such as `dga`, for reference.
+An undesirable vendor category or a malicious or suspicious scanner verdict marks the domain as **Burned**
+when the integration makes the health decision. Tags, registration age, and community votes
+are informational.
+
+Scheduled health checks and individual refreshes revisit all active domains.
+When recovery is enabled, a report with a completed scanner verdict and no current
+burn finding restores health to **Healthy**. A current malicious or suspicious verdict or blocklisted category
+updates the burn reason. Slack burn alerts are sent when a check newly marks a domain
+**Burned**. A missing or inconclusive report, including one with only scanner timeouts,
+leaves the domain eligible for a later recheck. The Health tab shows the burn source and whether
+automatic recovery is available. VirusTotal reviews update health status independently of inventory
+status. A domain can be **Available** or **Reserved** while its health is **Burned**.
+In **Edit Domain → Health** or **Mark Burned**, use **Allow VirusTotal recovery** to control
+whether a clean report can restore Questionable or Burned health. The setting starts off
+for new domains and new manual health decisions. VirusTotal turns it on when it newly
+marks a domain **Burned**. Operators can override either default. The checkbox leaves
+the recorded burn source intact. A new VirusTotal finding can still flag a domain when
+recovery is off.
 
 <CardGroup cols={1}> <Card title="Configuring VirusTotal" icon="virus" iconType="solid" href="/configuring-global-settings/configuring-apis/configuring-virustotal" /> </CardGroup>
 
@@ -31,9 +53,9 @@ This JSON data is displayed as a table under each domain's _Health_ tab:
 
 Ghostwriter assumes these categories are bad, and any source flagging a domain with one of these categories will trigger the health status to flip to **Burned**:
 
-* spam
-
 * adult/mature content
+
+* bot networks
 
 * extreme
 
@@ -41,11 +63,17 @@ Ghostwriter assumes these categories are bad, and any source flagging a domain w
 
 * hacking
 
+* known infection source
+
 * malicious outbound data/botnets
 
 * malicious sources
 
 * malicious sources/malnets
+
+* malware
+
+* malware command and control
 
 * malware repository
 
@@ -71,7 +99,7 @@ Ghostwriter assumes these categories are bad, and any source flagging a domain w
 
 * weapons
 
-* web ads/analytic
+* web ads/analytics
 
 <Info>
 Most of these categories are self-explanatory, but some ⁠— like gambling ⁠— may not seem like they belong.
