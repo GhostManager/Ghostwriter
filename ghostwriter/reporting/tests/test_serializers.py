@@ -26,6 +26,7 @@ from ghostwriter.factories import (
     ProjectObjectiveFactory,
     ProjectRoleFactory,
     ProjectScopeFactory,
+    ProjectSubtaskFactory,
     ProjectTargetFactory,
     ReportDocxTemplateFactory,
     ReportFactory,
@@ -322,3 +323,20 @@ class ReportDataSerializerTests(TestCase):
         report_json = json.loads(JSONRenderer().render(serializer.data))
 
         self.assertIn("project", report_json)
+
+    def test_objective_and_task_without_deadline_serialize_as_empty(self):
+        project = ProjectFactory()
+        report = ReportFactory(project=project)
+        objective = ProjectObjectiveFactory(project=project, deadline=None)
+        ProjectSubtaskFactory(parent=objective, deadline=None)
+
+        for serializer in (
+            ReportDataSerializer(report, exclude=["id"]),
+            FullProjectSerializer(project),
+        ):
+            with self.subTest(serializer=type(serializer).__name__):
+                report_json = json.loads(JSONRenderer().render(serializer.data))
+                self.assertEqual(len(report_json["objectives"]), 1)
+                serialized_objective = report_json["objectives"][0]
+                self.assertEqual(serialized_objective["deadline"], "")
+                self.assertEqual(serialized_objective["tasks"][0]["deadline"], "")
