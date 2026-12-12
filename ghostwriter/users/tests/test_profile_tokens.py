@@ -174,8 +174,24 @@ class UserProfileTokenDisplayTests(TestCase):
         self.assertContains(response, "validateExpiryModal(")
         self.assertContains(response, "showReplacementTokenModal(")
         self.assertContains(response, "$('.js-regenerate-token-form').on('submit'")
-        self.assertContains(response, "$replacementModal.find('code').text(replacementToken)")
+        self.assertContains(response, "$replacementModal.find('.js-token-value').val(replacementToken)")
         self.assertContains(response, "edit-token-expiry-regeneration-warning")
+
+    def test_copy_control_is_shared_by_new_and_replacement_token_modals(self):
+        response = self.client_auth.post(
+            reverse("api:ajax_create_token"),
+            {"name": "Copyable API Token", "expiry_date": timezone.now() + timedelta(days=1)},
+            follow=True,
+        )
+
+        self.assertTemplateUsed(response, "users/snippets/token_value_modal.html")
+        self.assertContains(response, 'id="confirm-token-modal"')
+        self.assertContains(response, 'id="replacement-token-modal-template"')
+        self.assertContains(response, 'token-copy-button js-copy-token"', count=2)
+        self.assertContains(response, 'role="status"></p>', count=2)
+        self.assertNotContains(
+            self.client_auth.get(self.uri), 'id="confirm-token-modal"'
+        )
 
     def test_profile_lazy_loads_api_token_details(self):
         project = ProjectFactory(codename="Alpha Project")

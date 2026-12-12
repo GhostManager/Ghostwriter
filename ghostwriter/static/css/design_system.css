@@ -140,6 +140,46 @@
   margin: 0;
 }
 
+.token-modal {
+  max-width: min(52rem, 90%);
+  margin-inline: auto;
+}
+
+.token-modal .modal-title,
+.token-modal [role="status"] {
+  color: var(--gw-text-strong);
+}
+
+.confirm-token {
+  padding: 0.85rem 1rem;
+  overflow-wrap: anywhere;
+  color: var(--gw-text-strong);
+  background: var(--gw-surface-muted);
+  border: 1px solid var(--gw-border);
+  border-radius: var(--gw-radius-sm);
+}
+
+.confirm-token .js-token-value {
+  font-family: var(--gw-font-data);
+}
+
+.token-copy-button {
+  min-inline-size: 7rem;
+  --bs-btn-color: var(--gw-text-info);
+  --bs-btn-border-color: var(--gw-text-info);
+  --bs-btn-hover-color: var(--gw-text-info);
+  --bs-btn-hover-bg: var(--gw-surface-muted);
+  --bs-btn-hover-border-color: var(--gw-text-info);
+  --bs-btn-active-color: var(--gw-text-info);
+  --bs-btn-active-bg: var(--gw-surface-muted);
+  --bs-btn-active-border-color: var(--gw-text-info);
+}
+
+.token-copy-button.is-copied {
+  color: var(--gw-text-success);
+  border-color: var(--gw-text-success);
+}
+
 .destructive-confirmation-preview {
   max-width: 58ch;
   margin-top: 1rem;

@@ -402,14 +402,6 @@ h6 {
   overflow-y: auto;
 }
 
-.token-modal {
-  max-width: 90%;
-}
-
-.confirm-token {
-  word-wrap: break-word;
-}
-
 .modal-super-sized {
   max-width: 90%;
 }
