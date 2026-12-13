@@ -23,7 +23,7 @@ When recovery is enabled, a report with a completed scanner verdict and no curre
 burn finding restores health to **Healthy**. A current malicious or suspicious verdict or blocklisted category
 updates the burn reason. Slack burn alerts are sent when a check newly marks a domain
 **Burned**. A missing or inconclusive report, including one with only scanner timeouts,
-preserves the current health. After an HTTP 404, Ghostwriter waits seven days before sending another scheduled or individual request for that domain. The Health tab shows the burn source and whether
+preserves the current health. After an HTTP 404, Ghostwriter waits seven days before sending another scheduled or individual request for that domain. Changing the hostname clears this cooldown. The Health tab shows the burn source and whether
 automatic recovery is available. VirusTotal reviews update health status independently of inventory
 status. A domain can be **Available** or **Reserved** while its health is **Burned**.
 In **Edit Domain → Health** or **Mark Burned**, use **Allow VirusTotal recovery** to control

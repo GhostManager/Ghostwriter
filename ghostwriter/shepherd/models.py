@@ -137,6 +137,9 @@ class DomainQuerySet(models.QuerySet):
     def active(self):
         return self.exclude(self.expiration_filter())
 
+    def due_for_virustotal(self):
+        return self.active().exclude(virustotal_retry_after__gt=date.today())
+
 
 class DomainManager(models.Manager.from_queryset(DomainQuerySet)):
     def get_by_natural_key(self, name):

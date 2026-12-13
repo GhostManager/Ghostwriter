@@ -449,7 +449,7 @@ class DomainHealthTaskTests(TestCase):
         self.assertEqual(self.domain.categorization, categories)
 
     @patch("ghostwriter.modules.review.DomainReview.session.get")
-    def test_conflicting_burn_finding_gets_one_fresh_recheck(self, mock_get):
+    def test_conflicting_burn_finding_preserves_completed_review(self, mock_get):
         self.record_virustotal_burn()
         clean = Mock(
             ok=True, json=Mock(return_value={"data": {"attributes": {"last_analysis_stats": {"harmless": 8}}}})
@@ -459,15 +459,26 @@ class DomainHealthTaskTests(TestCase):
         )
 
         def complete_clean_recheck(*args, **kwargs):
-            mock_get.side_effect = [clean, findings]
+            mock_get.side_effect = [clean]
             self.assertEqual(check_domains(self.domain.pk)[self.domain.pk]["change"], "restored to healthy")
             return findings
 
         mock_get.side_effect = complete_clean_recheck
-        self.assertEqual(check_domains(self.domain.pk)[self.domain.pk]["change"], "burned")
+        self.assertEqual(check_domains(self.domain.pk)[self.domain.pk]["change"], "domain changed during recheck")
         self.domain.refresh_from_db()
-        self.assertTrue(self.domain.burned_by_virustotal)
-        self.assertEqual(mock_get.call_count, 3)
+        self.assertEqual(self.domain.health_status, self.healthy_status)
+        self.assertEqual(mock_get.call_count, 2)
+
+    def test_renamed_domain_becomes_due_for_review(self):
+        domain = Domain.objects.filter(pk=self.domain.pk)
+        retry = date.today() + timedelta(days=7)
+        domain.update(virustotal_retry_after=retry)
+        domain.update(name=self.domain.name.upper())
+        self.assertFalse(domain.due_for_virustotal().exists())
+        domain.update(name="corrected.example.com")
+        self.domain.refresh_from_db()
+        self.assertIsNone(self.domain.virustotal_retry_after)
+        self.assertTrue(domain.due_for_virustotal().exists())
 
     def test_migration_recognizes_older_automatic_burns_and_preserves_manual_or_mixed_reasons(self):
         migration = import_module("ghostwriter.shepherd.migrations.0055_virustotal_burn_tracking")

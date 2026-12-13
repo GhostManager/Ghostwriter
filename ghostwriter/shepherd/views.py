@@ -681,11 +681,8 @@ def update(request):
         cat_last_update_completed = ""
         cat_last_update_time = ""
         cat_last_result = ""
-        total_domains = Domain.objects.active().count()
-        try:
-            update_time = round(total_domains * sleep_time / 60, 2)
-        except ZeroDivisionError:
-            update_time = total_domains
+        total_domains = Domain.objects.due_for_virustotal().count()
+        update_time = round(total_domains * sleep_time / 60, 2) if total_domains > 1 else 0
         try:
             # Get the latest completed task from `Domain Updates`
             queryset = Task.objects.filter(group="Domain Updates").order_by("-stopped")[0]

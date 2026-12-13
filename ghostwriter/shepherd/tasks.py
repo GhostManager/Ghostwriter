@@ -309,10 +309,6 @@ def check_domains(domain_id=None):
     ``domain_id``
         Individual domain's primary key to update only that domain (Default: None)
     """
-    return _check_domains(domain_id, retry_review_conflicts=True)
-
-
-def _check_domains(domain_id, *, retry_review_conflicts):
     domain_updates = {"errors": {}}
 
     # Fetch Slack configuration information
@@ -337,7 +333,7 @@ def _check_domains(domain_id, *, retry_review_conflicts):
             logger.exception("Requested domain ID, %s, does not exist", domain_id)
             return domain_updates
     else:
-        domain_list = domains.active().exclude(virustotal_retry_after__gt=date.today()).order_by(
+        domain_list = domains.due_for_virustotal().order_by(
             F("last_health_check").asc(nulls_first=True), "virustotal_review_revision", "pk"
         )
 
@@ -403,12 +399,6 @@ def _check_domains(domain_id, *, retry_review_conflicts):
             ).update(**fields)
             if not updated:
                 result["change"] = "domain changed during recheck"
-                if findings and retry_review_conflicts and domains.filter(
-                    pk=pk, name=domain.name, virustotal_review_revision__gt=domain.virustotal_review_revision
-                ).exists():
-                    retry = _check_domains(pk, retry_review_conflicts=False)
-                    domain_updates.update({key: value for key, value in retry.items() if key != "errors"})
-                    domain_updates["errors"].update(retry["errors"])
                 continue
 
             if change == "burned" and slack.enabled:
