@@ -2053,7 +2053,9 @@ class GraphqlDomainUpdateEvent(HasuraEventView):
         instance = Domain.objects.get(id=self.new_data["id"])
         fields = ["name"]
         old = self.old_data or {}
-        if not old or any(old.get(field) != self.new_data.get(field) for field in ("expiration", "auto_renew")):
+        registration_changed = any(old.get(field) != self.new_data.get(field) for field in ("expiration", "auto_renew"))
+        marked_expired = self.new_data.get("expired") and not old.get("expired")
+        if (not old or registration_changed) and not marked_expired:
             instance.expired = instance.should_mark_expired()
             fields.append("expired")
         instance.save(update_fields=fields)

@@ -6,6 +6,7 @@ from django.db import transaction
 # 3rd Party Libraries
 from import_export import resources
 from import_export.fields import Field
+from import_export.instance_loaders import ModelInstanceLoader
 from import_export.widgets import ForeignKeyWidget
 from taggit.models import Tag
 
@@ -20,6 +21,11 @@ from ghostwriter.shepherd.models import (
     StaticServer,
     WhoisStatus,
 )
+
+
+class DomainImportLoader(ModelInstanceLoader):
+    def get_queryset(self):
+        return super().get_queryset().select_for_update()
 
 
 class DomainResource(resources.ModelResource):
@@ -53,13 +59,12 @@ class DomainResource(resources.ModelResource):
         super().import_field(field, instance, row, is_m2m, **kwargs)
 
     @transaction.atomic
-    def do_instance_save(self, instance, is_create):
-        if not is_create:
-            instance.refresh_from_db(fields=["domain_status"], from_queryset=Domain.objects.select_for_update())
-        super().do_instance_save(instance, is_create)
+    def import_row(self, row, instance_loader, **kwargs):
+        return super().import_row(row, instance_loader, **kwargs)
 
     class Meta:
         model = Domain
+        instance_loader_class = DomainImportLoader
         skip_unchanged = False
         exclude = (
             "last_used_by",
@@ -68,6 +73,7 @@ class DomainResource(resources.ModelResource):
             "virustotal_burned",
             "virustotal_recovery",
             "virustotal_review_revision",
+            "virustotal_retry_after",
         )
 
         export_order = (

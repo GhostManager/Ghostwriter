@@ -206,7 +206,7 @@ class DomainForm(VirusTotalRecoveryForm):
         super().__init__(*args, **kwargs)
         if self.instance.pk:
             self.initial["domain_status_initial"] = self.instance.domain_status_id
-            if self.instance.has_current_checkout():
+            if self.instance.current_checkout():
                 self.fields["domain_status"].disabled = True
                 self.fields["domain_status"].help_text = "Release the current checkout before changing inventory status."
             self.initial["review_revision_initial"] = self.instance.virustotal_review_revision
@@ -405,7 +405,7 @@ class DomainForm(VirusTotalRecoveryForm):
             if (
                 status_changed
                 and requested_status != self.instance.domain_status_id
-                and not self.instance.has_current_checkout()
+                and not self.instance.current_checkout()
             ):
                 self.instance.domain_status_id = requested_status
             previous_lock = self.cleaned_data.get("registrar_locked_initial")

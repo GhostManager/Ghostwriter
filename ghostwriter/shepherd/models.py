@@ -178,6 +178,7 @@ class Domain(models.Model):
         blank=True,
         null=True,
     )
+    virustotal_retry_after = models.DateField(null=True, editable=False)
     # Distinguish reviews completed on the same day without changing the public date field.
     virustotal_review_revision = models.PositiveBigIntegerField(default=0, db_default=0, editable=False)
     vt_permalink = models.CharField(
@@ -280,6 +281,10 @@ class Domain(models.Model):
         super().clean(*args, **kwargs)
 
     @property
+    def virustotal_retry_pending(self):
+        return self.virustotal_retry_after is not None and self.virustotal_retry_after > date.today()
+
+    @property
     def burned_by_virustotal(self):
         """Whether VirusTotal owns the domain's current burn decision."""
         return self.virustotal_burned and getattr(self.health_status, "health_status", None) == "Burned"
@@ -335,11 +340,17 @@ class Domain(models.Model):
             and getattr(self.domain_status, "domain_status", None) == "Available"
         )
 
-    def has_current_checkout(self):
-        return (
-            getattr(self.domain_status, "domain_status", None) == "Unavailable"
-            and self.history_set.filter(end_date__gte=date.today()).exists()
-        )
+    def latest_checkout(self):
+        """Checkout creation order stays stable when operators edit historical dates."""
+        return self.history_set.order_by("-pk").first()
+
+    def current_checkout(self):
+        if getattr(self.domain_status, "domain_status", None) != "Unavailable":
+            return None
+        checkout = self.latest_checkout()
+        if checkout and checkout.end_date >= date.today():
+            return checkout
+        return None
 
     def is_expiring_soon(self):
         """

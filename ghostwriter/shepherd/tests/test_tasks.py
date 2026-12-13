@@ -24,7 +24,7 @@ from ghostwriter.factories import (
 )
 from ghostwriter.modules.review import DomainReview, VirusTotalRequestError
 from ghostwriter.shepherd.models import Domain
-from ghostwriter.shepherd.tasks import check_domains, check_expiration, fetch_namecheap_domains
+from ghostwriter.shepherd.tasks import check_domains, check_expiration, fetch_namecheap_domains, release_domains
 
 LEGACY_DGA_REASON = "Domain is tagged with `DGA` for domain generation algorithm, and likely flagged for malware."
 
@@ -261,6 +261,7 @@ class DomainHealthTaskTests(TestCase):
         ]
 
         for expected_change in ("error", "recheck inconclusive"):
+            Domain.objects.filter(pk=self.domain.pk).update(virustotal_retry_after=date.today())
             results = check_domains(self.domain.pk)
 
             self.domain.refresh_from_db()
@@ -579,6 +580,7 @@ class DomainHealthTaskTests(TestCase):
     @patch("ghostwriter.shepherd.tasks.SlackNotification")
     @patch("ghostwriter.modules.review.DomainReview.session.get")
     def test_burn_alert_uses_default_channel_and_any_current_checkout_project(self, mock_get, mock_slack):
+        Domain.objects.filter(pk=self.domain.pk).update(domain_status=DomainStatusFactory(domain_status="Unavailable"))
         checkout = HistoryFactory(domain=self.domain, project=None)
         project = ProjectFactory(slack_channel="#assessment")
         report = {"categories": {"Vendor": "Phishing"}}
@@ -633,6 +635,52 @@ class DomainHealthTaskTests(TestCase):
         self.assertEqual(self.domain.categorization, original_categories)
         self.assertEqual(self.domain.last_health_check, original_health_check)
 
+    @patch("ghostwriter.modules.review.DomainReview.session.get")
+    def test_completed_burn_survives_later_quota_error(self, mock_get):
+        other = DomainFactory(name="z.example.com", health_status=self.healthy_status)
+        mock_get.side_effect = [
+            Mock(ok=True, json=Mock(return_value={"data": {"attributes": {"last_analysis_stats": {"malicious": 1}}}})),
+            Mock(ok=False, status_code=429),
+        ]
+
+        with self.assertRaisesRegex(VirusTotalRequestError, "HTTP 429"):
+            check_domains()
+
+        self.domain.refresh_from_db()
+        other.refresh_from_db()
+        self.assertTrue(self.domain.burned_by_virustotal)
+        self.assertEqual(self.domain.virustotal_review_revision, 1)
+        self.assertEqual(other.virustotal_review_revision, 0)
+
+        mock_get.side_effect = [
+            Mock(ok=True, json=Mock(return_value={"data": {"attributes": {"last_analysis_stats": {"undetected": 1}}}})),
+            Mock(ok=False, status_code=429),
+        ]
+        with self.assertRaisesRegex(VirusTotalRequestError, "HTTP 429"):
+            check_domains()
+        other.refresh_from_db()
+        self.assertEqual(other.virustotal_review_revision, 1)
+
+    def test_old_checkout_date_does_not_extend_newer_booking(self):
+        unavailable = DomainStatusFactory(domain_status="Unavailable")
+        self.domain.domain_status = unavailable
+        self.domain.save(update_fields=["domain_status"])
+        HistoryFactory(domain=self.domain, end_date=date.today() + timedelta(days=5))
+        HistoryFactory(domain=self.domain, end_date=date.today() - timedelta(days=1))
+
+        self.assertFalse(self.domain.current_checkout())
+        self.assertEqual(release_domains(no_action=True)[self.domain.pk]["change"], "no action")
+        self.domain.refresh_from_db()
+        self.assertEqual(self.domain.domain_status, unavailable)
+        self.assertEqual(release_domains()[self.domain.pk]["change"], "released")
+
+        available = Domain.objects.get(pk=self.domain.pk).domain_status
+        self.assertEqual(available.domain_status, "Available")
+        Domain.objects.filter(pk=self.domain.pk).update(domain_status=unavailable)
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT set_config('hasura.user', %s, true)", ['{"x-hasura-role":"user"}'])
+        self.assertEqual(Domain.objects.filter(pk=self.domain.pk).update(domain_status=available), 1)
+
     @patch("ghostwriter.modules.review.sleep")
     @patch("ghostwriter.modules.review.DomainReview.session.get")
     def test_missing_report_preserves_domain_and_continues_batch(self, mock_get, mock_sleep):
@@ -661,10 +709,13 @@ class DomainHealthTaskTests(TestCase):
             ("non-JSON", Mock(side_effect=ValueError("Not JSON"))),
         ):
             with self.subTest(body=body):
+                Domain.objects.filter(pk=self.domain.pk).update(virustotal_retry_after=None)
                 mock_get.reset_mock()
                 mock_sleep.reset_mock()
                 missing_report = Mock(ok=False, status_code=404, json=parse_json)
-                mock_get.side_effect = [missing_report, available_report]
+                mock_get.side_effect = lambda url, **kwargs: (
+                    missing_report if url.endswith("/" + self.domain.name) else available_report
+                )
 
                 results = check_domains()
 
@@ -683,6 +734,29 @@ class DomainHealthTaskTests(TestCase):
                 self.assertNotIn(other_domain.name, results["errors"])
                 self.assertEqual(mock_get.call_count, 2)
                 self.assertEqual(mock_sleep.call_count, 2)
+
+    @patch("ghostwriter.modules.review.DomainReview.session.get")
+    def test_missing_report_skips_requests_until_retry_date(self, mock_get):
+        mock_get.return_value = Mock(ok=False, status_code=404)
+        check_domains(self.domain.pk)
+        self.domain.refresh_from_db()
+        self.assertEqual(self.domain.virustotal_retry_after, date.today() + timedelta(days=7))
+
+        other = DomainFactory(health_status=self.healthy_status)
+        mock_get.reset_mock()
+        mock_get.return_value = Mock(ok=True, json=Mock(return_value={"data": {"attributes": {}}}))
+        check_domains(self.domain.pk)
+        results = check_domains()
+        self.assertNotIn(self.domain.pk, results)
+        self.assertIn(other.pk, results)
+        mock_get.assert_called_once()
+        self.assertTrue(mock_get.call_args.args[0].endswith("/" + other.name))
+
+        Domain.objects.filter(pk=self.domain.pk).update(virustotal_retry_after=date.today())
+        check_domains(self.domain.pk)
+        self.domain.refresh_from_db()
+        self.assertIsNone(self.domain.virustotal_retry_after)
+        self.assertEqual(mock_get.call_count, 2)
 
     @patch("ghostwriter.modules.review.DomainReview.session.get")
     def test_other_api_errors_remain_failures(self, mock_get):

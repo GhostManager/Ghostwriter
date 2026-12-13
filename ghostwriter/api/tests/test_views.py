@@ -3095,6 +3095,20 @@ class GraphqlDomainUpdateEventTests(TestCase):
     def setUp(self):
         self.client = Client()
 
+    def test_registrar_expiration_survives_auto_renew_change(self):
+        self.domain.expiration = date.today() + timedelta(days=30)
+        self.domain.expired = True
+        self.domain.save(update_fields=["expiration", "expired"])
+        event = self.sample_data["event"]["data"]
+        event["new"].update(expired=True, expiration=self.domain.expiration.isoformat())
+        event["old"] = dict(event["new"], expired=False, auto_renew=True)
+        response = self.client.post(
+            self.uri, data=self.sample_data, content_type="application/json", HTTP_HASURA_ACTION_SECRET=ACTION_SECRET
+        )
+        self.assertEqual(response.status_code, 200)
+        self.domain.refresh_from_db()
+        self.assertTrue(self.domain.expired)
+
     def test_graphql_domain_update_event(self):
         response = self.client.post(
             self.uri,

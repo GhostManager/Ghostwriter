@@ -243,12 +243,8 @@ class DomainRelease(RoleBasedAccessControlMixin, SingleObjectMixin, View):
         obj = self.get_object()
         with transaction.atomic():
             domain_instance = Domain.objects.select_for_update().get(pk=obj.domain_id)
-            current = History.objects.filter(domain=domain_instance).order_by("-pk").first()
-            if (
-                current is None
-                or current.pk != obj.pk
-                or getattr(domain_instance.domain_status, "domain_status", None) != "Unavailable"
-            ):
+            current = domain_instance.current_checkout()
+            if current != obj:
                 return JsonResponse(
                     {"result": "error", "message": "This is no longer the current checkout."}, status=409
                 )
@@ -594,15 +590,13 @@ def user_assets(request):
     :template:`checkouts_for_user.html`
     """
     # Fetch the domain history for the current user
-    domains = []
-    unavailable_domains = Domain.objects.select_related("domain_status").filter(
-        domain_status__domain_status="Unavailable"
-    )
-    for domain in unavailable_domains:
-        domain_history = History.objects.filter(domain=domain).order_by("end_date").last()
-        if domain_history:
-            if domain_history.operator == request.user:
-                domains.append(domain_history)
+    latest = History.objects.filter(domain_id=OuterRef("domain_id")).order_by("-pk")
+    domains = History.objects.filter(
+        pk=Subquery(latest.values("pk")[:1]),
+        domain__domain_status__domain_status="Unavailable",
+        end_date__gte=date.today(),
+        operator=request.user,
+    ).select_related("domain__health_status", "project", "client", "activity_type")
     # Fetch the server history for the current user
     servers = []
     unavailable_servers = StaticServer.objects.select_related("server_status").filter(

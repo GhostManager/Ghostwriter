@@ -8,7 +8,9 @@ from uuid import uuid4
 
 # Django Imports
 from django.contrib.messages import get_messages
+from django.db import connection
 from django.test import Client, TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.encoding import force_str
@@ -354,6 +356,19 @@ class DomainListViewTests(TestCase):
         age = page.select_one('td[data-label="Age"]')
         self.assertEqual(age.get_text(strip=True), self.checked_out_domain.get_domain_age_display())
         self.assertIsNone(age.find())
+
+    def test_locked_checkout_displays_both_badges(self):
+        domain = self.checked_out_domain
+        Domain.objects.filter(pk=domain.pk).update(registrar_locked=True)
+        for url, query, selector in (
+            (self.uri, {"domain": domain.name}, 'td[data-label="Status"]'),
+            (domain.get_absolute_url(), {}, "#health"),
+        ):
+            with self.subTest(url=url):
+                response = self.client_auth.get(url, query)
+                cell = BeautifulSoup(response.content, "html.parser").select_one(selector)
+                self.assertEqual(cell.select_one(".library-tag-slate").get_text(strip=True), "Checked Out")
+                self.assertEqual(cell.select_one(".fa-lock").parent.get_text(strip=True), "Locked")
 
     def test_expiration_column_is_visible_by_default_and_highlights_dates(self):
         today = date.today()
@@ -848,6 +863,15 @@ class DomainDetailViewTests(TestCase):
         self.assertEqual(fields["Health status"].get_text(strip=True), "Healthy")
         self.assertNotContains(response, "Checkout Domain")
 
+    def test_missing_report_shows_retry_date_in_health_tab(self):
+        VirusTotalConfigurationFactory(enable=True)
+        retry_date = date.today() + timedelta(days=7)
+        Domain.objects.filter(pk=self.domain.pk).update(virustotal_retry_after=retry_date)
+        response = self.client_auth.get(self.uri)
+        health = BeautifulSoup(response.content, "html.parser").select_one("#health")
+        self.assertIsNone(health.select_one(".js-domain-update"))
+        self.assertIn("You can retry on " + date_format(retry_date, "DATE_FORMAT"), health.get_text(" ", strip=True))
+
     def test_domain_description_preserves_empty_table_headers_and_cells(self):
         self.domain.description = (
             "<p></p><table><thead><tr><th>First</th><th></th><th>Last</th></tr></thead>"
@@ -1292,6 +1316,22 @@ class BurnViewTests(TestCase):
 
 
 class DomainImportTests(TestCase):
+    def test_import_locks_existing_domain_before_applying_csv_fields(self):
+        domain = DomainFactory(virustotal_review_revision=4, virustotal_tags=["reviewed"])
+        row = Dataset((domain.pk, "Updated registrar"), headers=["id", "registrar"])
+
+        with CaptureQueriesContext(connection) as queries:
+            DomainResource().import_data(row, raise_errors=True)
+
+        first_domain_read = next(
+            query["sql"] for query in queries if 'FROM "shepherd_domain"' in query["sql"]
+        )
+        self.assertIn("FOR UPDATE", first_domain_read)
+        domain.refresh_from_db()
+        self.assertEqual(domain.registrar, "Updated registrar")
+        self.assertEqual(domain.virustotal_review_revision, 4)
+        self.assertEqual(domain.virustotal_tags, ["reviewed"])
+
     def test_inventory_status_only_applies_to_new_domains(self):
         unavailable = DomainStatusFactory(domain_status="Unavailable")
         DomainStatusFactory(domain_status="Reserved")
@@ -1614,6 +1654,22 @@ class DomainReleaseViewTests(TestCase):
         current.refresh_from_db()
         self.assertEqual(self.domain.domain_status, self.unavailable_status)
         self.assertEqual(current.end_date, self.end_date)
+
+    def test_deleting_released_checkout_preserves_reservation(self):
+        self.assertEqual(self.client_auth.post(self.uri).status_code, 200)
+        reserved = DomainStatusFactory(domain_status="Reserved")
+        Domain.objects.filter(pk=self.domain.pk).update(domain_status=reserved)
+        self.checkout.delete()
+        self.domain.refresh_from_db()
+        self.assertEqual(self.domain.domain_status, reserved)
+
+    def test_deleting_older_checkout_with_later_end_preserves_newer_booking(self):
+        HistoryFactory(domain=self.domain, end_date=date.today())
+        assets = self.client_auth.get(reverse("shepherd:user_assets"))
+        self.assertNotIn(self.checkout, assets.context["domains"])
+        self.checkout.delete()
+        self.domain.refresh_from_db()
+        self.assertEqual(self.domain.domain_status, self.unavailable_status)
 
     def test_future_checkout_must_be_deleted_to_cancel_it(self):
         self.checkout.start_date = date.today() + timedelta(days=2)

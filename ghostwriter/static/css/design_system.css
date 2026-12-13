@@ -10729,6 +10729,15 @@ a.report-item-title {
   white-space: nowrap;
 }
 
+.domain-inventory-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  max-width: 100%;
+  vertical-align: middle;
+}
+
 .library-tag > i {
   flex: 0 0 auto;
   font-size: 0.68rem;

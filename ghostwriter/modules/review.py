@@ -166,7 +166,6 @@ class DomainReview:
         queryset. Mark the domain as burned if a vendor has flagged it for malware or
         phishing or assigned it an undesirable category.
         """
-        lab_results = {}
         for domain in self.domain_queryset:
             if domain.is_expired():
                 logger.warning("Domain %s is expired, so skipped it", domain.name)
@@ -181,7 +180,7 @@ class DomainReview:
 
             vt_results = self.get_domain_report(domain.name)
             if vt_results["result"] == "not_found":
-                lab_results[domain.id] = {"domain": domain, "error": vt_results["error"]}
+                yield {"domain": domain, "error": vt_results["error"]}
                 sleep(self.sleep_time)
                 continue
 
@@ -221,7 +220,7 @@ class DomainReview:
             if suspicious_count:
                 burned_explanations.append(f"{suspicious_count} VirusTotal scanner(s) flagged the domain as suspicious.")
 
-            lab_results[domain.id] = {
+            yield {
                 "domain": domain,
                 "vt_results": report,
                 "burned_explanation": burned_explanations,
@@ -229,4 +228,3 @@ class DomainReview:
                 "has_clean_scanner_verdict": has_clean_scanner_verdict,
             }
             sleep(self.sleep_time)
-        return lab_results

@@ -74,42 +74,16 @@
                       <i class="fas fa-arrow-right" aria-hidden="true"></i>
                     </a>
                   </td>
-                  {% if domain.is_expired %}
-                    <td class="align-middle text-start" data-label="Inventory">
-                      <span class="library-tag library-tag-danger">
-                        <i class="fas fa-calendar-times" aria-hidden="true"></i>Expired
+                  <td class="align-middle text-start" data-label="Status">
+                    {% include "snippets/domain_inventory_badge.html" %}
+                    {% if domain.domain_status.domain_status == "Unavailable" and domain.checkout_project_end %}
+                      <span class="d-block small text-body-secondary mt-1">
+                        Project ends
+                        <time class="library-tag library-tag-neutral library-tag-date"
+                              datetime="{{ domain.checkout_project_end|date:'Y-m-d' }}">{{ domain.checkout_project_end }}</time>
                       </span>
-                    </td>
-                  {% elif domain.registrar_locked %}
-                    <td class="align-middle text-start" data-label="Inventory">
-                      {% include "snippets/domain_inventory_badge.html" %}
-                    </td>
-                  {% elif domain.domain_status.domain_status == "Available" %}
-                    <td class="align-middle text-start" data-label="Status">
-                      <span class="library-tag library-tag-success">
-                        <i class="fas fa-check-circle" aria-hidden="true"></i>{{ domain.domain_status }}
-                      </span>
-                    </td>
-                  {% elif domain.domain_status.domain_status == "Unavailable" %}
-                    <td class="align-middle text-start" data-label="Status">
-                      <span class="library-tag library-tag-slate">
-                        <i class="fas fa-pause-circle" aria-hidden="true"></i>Checked Out
-                      </span>
-                      {% if domain.checkout_project_end %}
-                        <span class="d-block small text-body-secondary mt-1">
-                          Project ends
-                          <time class="library-tag library-tag-neutral library-tag-date"
-                                datetime="{{ domain.checkout_project_end|date:'Y-m-d' }}">{{ domain.checkout_project_end }}</time>
-                        </span>
-                      {% endif %}
-                    </td>
-                  {% else %}
-                    <td class="align-middle text-start" data-label="Status">
-                      <span class="library-tag library-tag-warning">
-                        <i class="fas fa-bookmark" aria-hidden="true"></i>{{ domain.domain_status }}
-                      </span>
-                    </td>
-                  {% endif %}
+                    {% endif %}
+                  </td>
                   <td class="align-middle text-start" data-label="Health">
                     {% if domain.health_status.health_status == "Healthy" %}
                       <span class="library-tag library-tag-success">

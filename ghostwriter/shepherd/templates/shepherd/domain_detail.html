@@ -174,7 +174,7 @@
           <div class="content-section-heading">
             <h4 id="domain-health-heading">Domain Health</h4>
           </div>
-          {% if not domain.is_expired and vt_config.enable %}
+          {% if not domain.is_expired and vt_config.enable and not domain.virustotal_retry_pending %}
             <a href="javascript:void(0)" class="icon redo-icon clickable-link js-domain-update btn btn-primary btn-sm"
                domain-update-csrftoken="{{ csrf_token }}"
                domain-update-url="{% url 'shepherd:ajax_update_cat_single' domain.id %}"
@@ -182,13 +182,15 @@
           {% endif %}
         </header>
 
-        {% if domain.is_expired or not vt_config.enable %}
+        {% if domain.is_expired or not vt_config.enable or domain.virustotal_retry_pending %}
           <div class="context-note infrastructure-status-note infrastructure-status-note-warning mb-3" role="note">
             <i class="fas fa-exclamation-triangle" aria-hidden="true"></i>
             <div>
               <strong>Categorization refresh unavailable.</strong>
               {% if domain.is_expired %}
                 This domain has expired.
+              {% elif vt_config.enable and domain.virustotal_retry_pending %}
+                VirusTotal has no report for this domain. You can retry on {{ domain.virustotal_retry_after|date:"DATE_FORMAT" }}.
               {% else %}
                 The VirusTotal integration is disabled.
               {% endif %}
@@ -280,7 +282,7 @@
                       <tr><td class="align-middle text-start" data-label="Categorizer">{{ source }}</td><td class="align-middle text-start" data-label="Category">{{ cat|category_value|bleach|title }}</td></tr>
                     {% endfor %}
                   {% else %}
-                    <tr><td class="align-middle text-start" data-label="Categorizer">No results</td><td class="align-middle text-start" data-label="Category">{% if not domain.is_expired and vt_config.enable %}Refresh categorization to poll VirusTotal{% else %}No categorization recorded{% endif %}</td></tr>
+                    <tr><td class="align-middle text-start" data-label="Categorizer">No results</td><td class="align-middle text-start" data-label="Category">{% if not domain.is_expired and vt_config.enable and not domain.virustotal_retry_pending %}Refresh categorization to poll VirusTotal{% else %}No categorization recorded{% endif %}</td></tr>
                   {% endif %}
                 </tbody>
               </table>

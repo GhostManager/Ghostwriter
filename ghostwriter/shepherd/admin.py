@@ -180,7 +180,7 @@ class DomainAdmin(ImportExportModelAdmin):
 
     def get_readonly_fields(self, request, obj=None):
         fields = super().get_readonly_fields(request, obj)
-        return (*fields, "domain_status") if obj and obj.has_current_checkout() else fields
+        return (*fields, "domain_status") if obj and obj.current_checkout() else fields
 
     @transaction.atomic
     def save_model(self, request, obj, form, change):
@@ -190,7 +190,7 @@ class DomainAdmin(ImportExportModelAdmin):
                 fields=["domain_status", "registrar_locked", "virustotal_review_revision"],
                 from_queryset=Domain.objects.select_for_update(),
             )
-            if "domain_status" in form.changed_data and not obj.has_current_checkout():
+            if "domain_status" in form.changed_data and not obj.current_checkout():
                 obj.domain_status_id = requested_status
         if not change or {"expiration", "auto_renew"}.intersection(form.changed_data):
             obj.expired = obj.should_mark_expired()

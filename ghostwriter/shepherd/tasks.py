@@ -10,7 +10,8 @@ from datetime import date, datetime, timedelta
 from math import ceil
 
 # Django Imports
-from django.db.models import Q
+from django.db import transaction
+from django.db.models import F, Q
 
 # 3rd Party Libraries
 import nmap
@@ -40,7 +41,6 @@ from ghostwriter.shepherd.models import (
     DomainNote,
     DomainStatus,
     HealthStatus,
-    History,
     ServerHistory,
     ServerStatus,
     StaticServer,
@@ -103,7 +103,8 @@ def namecheap_reset_dns(namecheap_config, domain):
                 sld,
                 tld,
             )
-            + reset_record_template
+            + reset_record_template,
+            timeout=15,
         )
         # Check if request returned a 200 OK
         if req.ok:
@@ -156,8 +157,7 @@ def namecheap_reset_dns(namecheap_config, domain):
 def release_domains(no_action=False):
     """
     Pull all :model:`shepherd.Domain` entries currently checked-out and update the
-    status to ``Available`` if the related :model:`rolodex.Project` entry's ``end_date``
-    value is today or in the past.
+    status to ``Available`` after the latest checkout ends.
 
     **Parameters**
 
@@ -170,84 +170,46 @@ def release_domains(no_action=False):
     slack = SlackNotification()
     namecheap_config = NamecheapConfiguration.get_solo()
 
-    # Start tracking domain releases
-    domains_to_be_released = []
-
-    # First, get all domains set to ``Unavailable``
-    queryset = Domain.objects.filter(domain_status__domain_status="Unavailable")
-
-    # Go through each ``Unavailable`` domain and check it against projects
-    logger.info("Starting domain release task at %s", datetime.now())
-    for domain in queryset:
-        release_me = True
-        slack_channel = None
-        try:
-            # Get latest project checkout for domain
-            project_queryset = History.objects.filter(domain__name=domain.name).latest("end_date")
-            release_date = project_queryset.end_date
-            warning_date = release_date - timedelta(1)
-            if project_queryset.project.slack_channel:
-                slack_channel = project_queryset.project.slack_channel
-            # Check if date is before or is the end date
-            if date.today() <= release_date:
-                release_me = False
-            # Check if tomorrow is the end date
-            if date.today() == warning_date:
-                release_me = False
-                message = "Reminder: your project is ending soon and your domain, {}, will be released when it does. If your project is still ending after EOB on {}, you don't need to do anything!".format(
-                    domain.name,
-                    release_date,
+    unavailable = Domain.objects.filter(domain_status__domain_status="Unavailable")
+    today = date.today()
+    for domain_id in unavailable.order_by().values_list("pk", flat=True):
+        with transaction.atomic():
+            domain = unavailable.select_for_update(of=("self",)).filter(pk=domain_id).first()
+            if domain is None:
+                continue
+            checkout = domain.latest_checkout()
+            release_date = checkout.end_date if checkout else None
+            if release_date and release_date >= today:
+                if no_action or release_date != today + timedelta(days=1) or not slack.enabled:
+                    continue
+                message = (
+                    f"Reminder: your project is ending soon and your domain, {domain.name}, will be released "
+                    f"when it does. If your project is still ending after EOB on {release_date}, "
+                    "you don't need to do anything!"
                 )
-                if slack.enabled:
-                    err = slack.send_msg(message, slack_channel)
-                    if err:
-                        logger.warning(
-                            "Attempt to send a Slack notification returned an error: %s",
-                            err,
-                        )
-        except History.DoesNotExist:
-            logger.warning("The domain %s has no project history, so releasing it", domain.name)
-            release_date = datetime.today()
-
-        # If ``release_me`` is still ``True``, release the domain
-        if release_me:
-            logger.warning("The domain %s is marked for release", domain.name)
-            domains_to_be_released.append(domain)
-            domain_updates[domain.id] = {}
-            domain_updates[domain.id]["domain"] = domain.name
-            domain_updates[domain.id]["release_date"] = release_date
-
-            # Check no_action and just return list if it is set to True
-            if no_action:
-                logger.info(
-                    "Would have released %s back into the pool, but task was set to take no action.",
-                    domain.name,
-                )
-                domain_updates[domain.id]["change"] = "no action"
             else:
-                logger.info("Releasing %s back into the pool.", domain.name)
-                message = "Your domain, {}, has been released.".format(domain.name)
-                if slack.enabled:
-                    err = slack.send_msg(message, slack_channel)
-                    if err:
-                        logger.warning(
-                            "Attempt to send a Slack notification returned an error: %s",
-                            err,
-                        )
+                result = domain_updates[domain.pk] = {
+                    "domain": domain.name,
+                    "release_date": release_date or today,
+                    "change": "no action" if no_action else "released",
+                    "dns": "no action",
+                }
+                if no_action:
+                    continue
+                if domain.reset_dns and namecheap_config.enable and (domain.registrar or "").lower() == "namecheap":
+                    reset_result = namecheap_reset_dns(namecheap_config, domain)
+                    result["dns"] = reset_result["result"]
+                    if reset_result["error"]:
+                        domain_updates["errors"][domain.name] = reset_result["error"]
                 domain.domain_status = DomainStatus.objects.get(domain_status="Available")
                 domain.save(update_fields=["domain_status"])
-                domain_updates[domain.id]["change"] = "released"
+                message = f"Your domain, {domain.name}, has been released."
 
-            # Handle DNS record resets
-            if domain.reset_dns and domain.registrar:
-                if namecheap_config.enable and domain.registrar.lower() == "namecheap":
-                    reset_result = namecheap_reset_dns(namecheap_config, domain)
-                    domain_updates[domain.id]["dns"] = reset_result["result"]
-                    if reset_result["error"]:
-                        domain_updates["errors"][domain.name] = {}
-                        domain_updates["errors"][domain.name] = reset_result["error"]
-            else:
-                domain_updates[domain.id]["dns"] = "no action"
+        if slack.enabled:
+            channel = checkout.project.slack_channel if checkout and checkout.project_id else None
+            err = slack.send_msg(message, channel)
+            if err:
+                logger.warning("Attempt to send a Slack notification returned an error: %s", err)
 
     logger.info("Domain release task completed at %s", datetime.now())
     return domain_updates
@@ -362,6 +324,12 @@ def _check_domains(domain_id, *, retry_review_conflicts):
             domain = domains.get(pk=domain_id)
             if domain.is_expired():
                 return domain_updates
+            if domain.virustotal_retry_pending:
+                domain_updates[domain.pk] = {
+                    "domain": domain.name,
+                    "change": f"No VirusTotal report. Retry on {domain.virustotal_retry_after}.",
+                }
+                return domain_updates
             domain_list = [domain]
         except Domain.DoesNotExist:
             domain_updates[domain_id] = {"change": "error"}
@@ -369,13 +337,17 @@ def _check_domains(domain_id, *, retry_review_conflicts):
             logger.exception("Requested domain ID, %s, does not exist", domain_id)
             return domain_updates
     else:
-        domain_list = list(domains.active())
+        domain_list = domains.active().exclude(virustotal_retry_after__gt=date.today()).order_by(
+            F("last_health_check").asc(nulls_first=True), "virustotal_review_revision", "pk"
+        )
 
-    lab_results = DomainReview(domain_list).check_domain_status()
-    for pk, review in lab_results.items():
+    for review in DomainReview(domain_list).check_domain_status():
         domain = review["domain"]
+        pk = domain.pk
         result = domain_updates[pk] = {"domain": domain.name}
         if "error" in review:
+            # A missing report is the only per-domain request error. Other HTTP failures abort the batch.
+            domains.filter(pk=pk, name=domain.name).update(virustotal_retry_after=date.today() + timedelta(days=7))
             result["change"] = "error"
             domain_updates["errors"][domain.name] = review["error"]
             continue
@@ -388,6 +360,7 @@ def _check_domains(domain_id, *, retry_review_conflicts):
                 "categorization": categorization,
                 "virustotal_tags": report.get("tags") or [],
                 "last_health_check": datetime.now(),
+                "virustotal_retry_after": None,
                 "virustotal_review_revision": domain.virustotal_review_revision + 1,
             }
             change = "categories updated" if categorization != domain.categorization else "no action"
@@ -445,12 +418,7 @@ def _check_domains(domain_id, *, retry_review_conflicts):
                     "\n".join(review["scanners"]) or "N/A",
                     findings,
                 )
-                latest_checkout = (
-                    History.objects.filter(domain=domain, end_date__gte=date.today())
-                    .select_related("project")
-                    .order_by("-end_date")
-                    .first()
-                )
+                latest_checkout = domain.current_checkout()
                 channels = [None]
                 if latest_checkout and latest_checkout.project and latest_checkout.project.slack_channel:
                     channels.append(latest_checkout.project.slack_channel)

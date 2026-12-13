@@ -36,10 +36,9 @@ def release_domain_on_delete(sender, instance, **kwargs):
     Switch the associated :model:`shepherd.Domain` back to the "Available" status
     when the latest :model:`shepherd.History` is deleted.
     """
-    latest_entry = History.objects.filter(domain=instance.domain).latest("end_date")
-    if instance == latest_entry:
+    domain = Domain.objects.select_for_update().get(pk=instance.domain_id)
+    if domain.current_checkout() == instance:
         available_status = DomainStatus.objects.get(domain_status="Available")
-        domain = Domain.objects.get(pk=instance.domain.pk)
         domain.domain_status = available_status
         domain.save(update_fields=["domain_status"])
 
