@@ -256,6 +256,24 @@ class DomainFormTests(TestCase):
         form = self.form_data(**domain_dict)
         self.assertTrue(form.is_valid())
 
+    def test_accepts_internationalized_domain_name(self):
+        domain = DomainFactory()
+        domain_dict = domain.__dict__.copy()
+        domain_dict["name"] = "bücher.example"
+
+        form = self.form_data(**domain_dict)
+
+        self.assertTrue(form.is_valid(), form.errors)
+
+    def test_rejects_invalid_idn_characters(self):
+        domain = DomainFactory()
+        domain_dict = domain.__dict__.copy()
+        domain_dict["name"] = "☕.example"
+
+        form = self.form_data(**domain_dict)
+
+        self.assertEqual(form.errors["name"].as_data()[0].code, "invalid_domain_name")
+
     def test_rejects_script_delimiters_in_domain_name(self):
         domain = DomainFactory()
         domain_dict = domain.__dict__.copy()
