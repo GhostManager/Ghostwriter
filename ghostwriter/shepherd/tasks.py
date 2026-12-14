@@ -342,7 +342,8 @@ def check_domains(domain_id=None):
         pk = domain.pk
         result = domain_updates[pk] = {"domain": domain.name}
         if "error" in review:
-            # A missing report is the only per-domain request error. Other HTTP failures abort the batch.
+            # A missing report is the only per-domain request error
+            # Other HTTP failures abort the batch
             domains.filter(pk=pk, name=domain.name).update(virustotal_retry_after=date.today() + timedelta(days=7))
             result["change"] = "error"
             domain_updates["errors"][domain.name] = review["error"]
@@ -363,6 +364,7 @@ def check_domains(domain_id=None):
             health_burned = getattr(domain.health_status, "health_status", None) == "Burned"
             virustotal_burned = domain.burned_by_virustotal
             findings = review["burned_explanation"]
+            # Keep flagged domains burned even when other scanners return a clean verdict
             if findings and (virustotal_burned or not health_burned):
                 explanation = "\n".join(findings)
                 fields["virustotal_burned"] = True
@@ -373,6 +375,7 @@ def check_domains(domain_id=None):
                     change = "burned"
                 elif explanation != domain.burned_explanation:
                     change = "burn reason updated"
+            # Recover only after a clean verdict and when the report has no burn findings
             elif not findings and domain.can_recover_with_virustotal:
                 if review["has_clean_scanner_verdict"]:
                     fields["health_status"] = HealthStatus.objects.get(health_status="Healthy")
@@ -383,7 +386,7 @@ def check_domains(domain_id=None):
                 else:
                     change = "recheck inconclusive"
 
-            # A completed review or intervening domain change invalidates this result.
+            # Update only if the reviewed values still match—a `0` count means this result is stale
             updated = Domain.objects.filter(
                 pk=pk,
                 name=domain.name,

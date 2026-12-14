@@ -143,12 +143,20 @@ class DomainAdmin(ImportExportModelAdmin):
                     "name",
                     "domain_status",
                     "creation",
-                    "expiration",
-                    "expired",
-                    "auto_renew",
                     "tags",
                 )
             },
+        ),
+        (
+            "Registrar",
+            {
+                "fields": (
+                    "registrar",
+                    "expiration",
+                    "expired",
+                    "auto_renew",
+                )
+            }
         ),
         (
             "Health Status",
@@ -159,6 +167,15 @@ class DomainAdmin(ImportExportModelAdmin):
                     "health_status",
                     "categorization",
                     "burned_explanation",
+                )
+            },
+        ),
+        (
+            "VirusTotal",
+            {
+                "fields": (
+                    "virustotal_recovery",
+                    "vt_permalink",
                 )
             },
         ),

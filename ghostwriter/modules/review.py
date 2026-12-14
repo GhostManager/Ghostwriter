@@ -133,7 +133,7 @@ class DomainReview:
             }
             req = self.session.get(url, headers=headers)
             if not req.ok:
-                # A missing domain report is recorded for that domain without stopping the batch.
+                # A missing domain report is recorded for that domain without stopping the batch
                 if req.status_code == 404 and not subdomains:
                     message = f"VirusTotal has no report for {domain} (HTTP 404)."
                     logger.warning(message)
@@ -188,7 +188,7 @@ class DomainReview:
             report = vt_results["data"]
             burned_explanations = []
             for source, category in (report.get("categories") or {}).items():
-                # Some vendors return several period-separated labels in one value.
+                # Some vendors return several period-separated labels in one value
                 for label in category.split("."):
                     label = label.strip()
                     if label.casefold() in self.blocklist:
@@ -204,6 +204,7 @@ class DomainReview:
                 if result.get("category") == "malicious"
             ]
             analysis_stats = report.get("last_analysis_stats") or {}
+            # Clean verdicts support recovery only when the report has no burn findings
             has_clean_scanner_verdict = any(
                 (analysis_stats.get(verdict) or 0) > 0 for verdict in self.CLEAN_SCANNER_VERDICTS
             ) or any(result.get("category") in self.CLEAN_SCANNER_VERDICTS for result in analysis_results.values())

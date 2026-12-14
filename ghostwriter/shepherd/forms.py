@@ -148,7 +148,7 @@ class CheckoutForm(forms.ModelForm):
             if domain.is_expired():
                 raise ValidationError(_("This domain has expired!"), code="expired")
             if domain.registrar_locked:
-                raise ValidationError(_("This domain is locked by its registrar."), code="registrar_locked")
+                raise ValidationError(_("This domain is marked as locked by its registrar."), code="registrar_locked")
             if not domain.can_checkout:
                 raise ValidationError(_("This domain is unavailable for checkout."), code="unavailable")
         return domain
@@ -384,8 +384,11 @@ class DomainForm(VirusTotalRecoveryForm):
     def save(self, commit=True):
         allow_recovery = self.instance.virustotal_recovery
         health_changed = "health_status" in self.changed_data
+
+        # Check if `expired` should be updated based on the form changes, expiration date, and auto-renew flag
         if not self.instance.pk or {"expiration", "auto_renew"}.intersection(self.changed_data):
             self.instance.expired = self.instance.should_mark_expired()
+
         if commit and not self.instance._state.adding:
             requested_status = self.instance.domain_status_id
             status_changed = (
@@ -414,8 +417,9 @@ class DomainForm(VirusTotalRecoveryForm):
                 if locked != (previous_lock == "1"):
                     self.instance.registrar_locked = locked
         domain = super().save(commit=commit)
+
+        # Restore an enabled recovery choice after the database trigger resets it on health changes
         if commit and health_changed and allow_recovery:
-            # The database defaults a new manual health decision to no recovery.
             Domain.objects.filter(pk=domain.pk).update(virustotal_recovery=True)
         return domain
 

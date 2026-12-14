@@ -40,6 +40,8 @@ class DomainFilter(django_filters.FilterSet):
         Checkbox choice filter using :model:`shepherd.DomainStatus`
     ``tags``
         Search of the `tags` field
+    ```exclude_expired```
+        Exclude domains with their `expired` field set to `true`
     """
 
     domain = django_filters.CharFilter(
@@ -157,6 +159,7 @@ class DomainFilter(django_filters.FilterSet):
         return search_tags(queryset, value)
 
     def filter_expired(self, queryset, name, value):
+        """Filter domains by their `expired` field."""
         return queryset.active() if value else queryset
 
     def search_name_and_category(self, queryset, name, value):

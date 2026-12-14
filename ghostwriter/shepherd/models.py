@@ -129,15 +129,19 @@ class ActivityType(models.Model):
 class DomainQuerySet(models.QuerySet):
     @staticmethod
     def expiration_filter():
+        """Filter domains marked as expired or expiring today based on their expiration date."""
         return Q(expired=True) | Q(expiration__lt=date.today())
 
     def expired(self):
+        """Return only domains that are marked as expired or are expiring today."""
         return self.filter(self.expiration_filter())
 
     def active(self):
+        """Exclude domains with `expired` set to `true`."""
         return self.exclude(self.expiration_filter())
 
     def due_for_virustotal(self):
+        """Exclude domains on cooldown for VirusTotal look-ups."""
         return self.active().exclude(virustotal_retry_after__gt=date.today())
 
 
@@ -175,6 +179,14 @@ class Domain(models.Model):
     )
     creation = models.DateField("Purchase Date", help_text="Select the date the domain was purchased")
     expiration = models.DateField("Expiration Date", help_text="Select the date the domain will expire")
+    description = models.TextField(
+        "Description",
+        default="",
+        blank=True,
+        help_text="Use this area to provide notes and thoughts behind its purchase and intended use",
+    )
+
+    # Domain health tracking and VirusTotal data
     last_health_check = models.DateField(
         "Last Health Check",
         help_text="The date and time of the latest health check for this domain name",
@@ -182,7 +194,6 @@ class Domain(models.Model):
         null=True,
     )
     virustotal_retry_after = models.DateField(null=True, editable=False)
-    # Distinguish reviews completed on the same day without changing the public date field.
     virustotal_review_revision = models.PositiveBigIntegerField(default=0, db_default=0, editable=False)
     vt_permalink = models.CharField(
         "VirusTotal Permalink",
@@ -191,18 +202,12 @@ class Domain(models.Model):
         blank=True,
         help_text="VirusTotal's permalink for scan results of this domain",
     )
+    virustotal_tags = models.JSONField("VirusTotal Tags", default=list, db_default=[], blank=True, editable=False)
     categorization = models.JSONField(
         "Categorization",
         null=True,
         blank=True,
         help_text="Categories applied to this domain in JSON format - e.g., `{'source': 'category',}`",
-    )
-    virustotal_tags = models.JSONField("VirusTotal Tags", default=list, db_default=[], blank=True, editable=False)
-    description = models.TextField(
-        "Description",
-        default="",
-        blank=True,
-        help_text="Use this area to provide notes and thoughts behind its purchase and intended use",
     )
     burned_explanation = models.TextField(
         "Health Explanation",
@@ -210,8 +215,6 @@ class Domain(models.Model):
         blank=True,
         help_text="Provide details such as how the domain was detected, why it was blacklisted for spam, if it was flagged with a bad category, etc.",
     )
-    # Registrar-reported lock that blocks checkout, rather than routine transfer protection.
-    registrar_locked = models.BooleanField(default=False, db_default=False, editable=False)
     virustotal_burned = models.BooleanField(default=False, db_default=False, editable=False)
     virustotal_recovery = models.BooleanField(
         "VirusTotal recovery",
@@ -219,6 +222,11 @@ class Domain(models.Model):
         db_default=False,
         help_text="Choose when a clean VirusTotal report can restore Questionable or Burned health to Healthy.",
     )
+
+    # Registrar-reported lock that blocks checkout and DNS
+    registrar_locked = models.BooleanField(default=False, db_default=False, editable=False)
+
+    # Boolean values for back-end use
     auto_renew = models.BooleanField(
         "Auto Renew",
         default=True,
@@ -234,6 +242,7 @@ class Domain(models.Model):
         default=True,
         help_text="Reset DNS records (if possible) after this domain is used",
     )
+
     tags = TaggableManager(blank=True)
     extra_fields = models.JSONField(default=dict)
     # Foreign Keys
@@ -285,6 +294,9 @@ class Domain(models.Model):
 
     @property
     def virustotal_retry_pending(self):
+        """
+        Returns is the domain is on cooldown due to a past look-up issue (e.g., VirusTotal returned a 404).
+        """
         return self.virustotal_retry_after is not None and self.virustotal_retry_after > date.today()
 
     @property
@@ -294,6 +306,7 @@ class Domain(models.Model):
 
     @property
     def can_recover_with_virustotal(self):
+        """Determine if automation is allowed to recover a domain to `Healthy`."""
         return self.virustotal_recovery and getattr(self.health_status, "health_status", None) in (
             "Questionable",
             "Burned",
@@ -348,6 +361,7 @@ class Domain(models.Model):
         return self.history_set.order_by("-pk").first()
 
     def current_checkout(self):
+        """Return the current for an Unavailable domain."""
         if getattr(self.domain_status, "domain_status", None) != "Unavailable":
             return None
         checkout = self.latest_checkout()
@@ -432,6 +446,7 @@ class History(models.Model):
         return f"{self.project} : {self.domain.name}"
 
     def has_started(self):
+        """Return if the checkout hs started or is in the future."""
         return self.start_date <= date.today()
 
     def will_be_released(self):

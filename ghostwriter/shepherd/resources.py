@@ -54,6 +54,11 @@ class DomainResource(resources.ModelResource):
         taggit_before_import_row(row)
 
     def import_field(self, field, instance, row, is_m2m=False, **kwargs):
+        """
+        Skip updating domain status unless this is a new record. Otherwise, a checked out domain could be changed to
+        Available or Reserved. The import may be out of sync with the live library, but new records can have any status
+        specified in the import.
+        """
         if field.attribute == "domain_status" and not instance._state.adding:
             return
         super().import_field(field, instance, row, is_m2m, **kwargs)
