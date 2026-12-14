@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 * Fixed objectives without a deadline causing issues for report generation (Closes #1025; PR #1028)
-* Fixed the domain name validator not accepting some valid IDNA characters for international domains (Closes #1029; PR #1029)
+* Fixed the domain name validator not accepting some valid IDNA characters for international domains (Closes #1029; PR #1030)
 
 ## [7.3.8] - 5 December 2026
 
