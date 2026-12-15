@@ -13,6 +13,7 @@ DOMAIN_NAME_PATTERN = (
     r"\A(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+"
     r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.?\Z"
 )
+CANONICAL_DOMAIN_PATTERN = r"^[a-z0-9-]+([.][a-z0-9-]+)+$"
 SERVER_NAME_PATTERN = r"\A(?:[A-Za-z0-9](?:[A-Za-z0-9._-]{0,253}[A-Za-z0-9])?)?\Z"
 
 
@@ -21,14 +22,17 @@ class IDNADomainNameValidator(RegexValidator):
     """Validate a domain after converting its labels to IDNA ASCII form."""
 
     def __call__(self, value):
+        self.canonicalize(value)
+
+    def canonicalize(self, value):
+        """Return the validated lowercase ASCII name without its root dot."""
         try:
-            ascii_domain = idna.encode(
-                str(value), uts46=True, std3_rules=True
-            ).decode("ascii")
+            ascii_domain = idna.encode(str(value), uts46=True, std3_rules=True).decode("ascii")
         except idna.IDNAError:
-            raise ValidationError(self.message, code=self.code, params={"value": value})
+            raise ValidationError(self.message, code=self.code, params={"value": value}) from None
 
         super().__call__(ascii_domain)
+        return ascii_domain.lower().removesuffix(".")
 
 
 validate_inventory_domain_name = IDNADomainNameValidator(

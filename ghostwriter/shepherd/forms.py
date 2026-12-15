@@ -29,6 +29,7 @@ from ghostwriter.shepherd.models import (
     ServerHistory,
     TransientServer,
 )
+from ghostwriter.shepherd.validators import validate_inventory_domain_name
 
 
 class CheckoutForm(forms.ModelForm):
@@ -297,12 +298,8 @@ class DomainForm(forms.ModelForm):
         )
 
     def clean_name(self):
-        name = self.cleaned_data["name"]
-        try:
-            domain = Domain.objects.get(name=name.lower())
-        except Domain.DoesNotExist:
-            return name
-        if domain.pk != self.instance.pk:
+        name = validate_inventory_domain_name.canonicalize(self.cleaned_data["name"])
+        if Domain.objects.filter(name=name).exclude(pk=self.instance.pk).exists():
             raise ValidationError(
                 _("Domain names must be unique and this one already exists in the library."),
                 code="unique",

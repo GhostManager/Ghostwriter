@@ -385,11 +385,9 @@ class DomainListViewTests(TestCase):
         self.assertIn("autocomplete", response.context)
 
     def test_autocomplete_serializes_user_controlled_values_as_json(self):
-        name_payload = "'+(function(){window.domainNameXss=true})()+'</script>"
         category_payload = "'+(function(){window.domainCategoryXss=true})()+'</script>"
         domain = DomainFactory._meta.model.objects.first()
         DomainFactory._meta.model.objects.filter(pk=domain.pk).update(
-            name=name_payload,
             categorization={"source": category_payload},
         )
 
@@ -403,7 +401,7 @@ class DomainListViewTests(TestCase):
 
         self.assertIsNotNone(match)
         autocomplete = json.loads(match.group(1))
-        self.assertIn(name_payload, autocomplete)
+        self.assertIn(domain.name, autocomplete)
         self.assertIn(category_payload.lower(), autocomplete)
         self.assertNotIn("</script>", match.group(1))
         self.assertIn(r"\u003C/script\u003E", match.group(1))

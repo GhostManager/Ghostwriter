@@ -265,6 +265,23 @@ class DomainFormTests(TestCase):
 
         self.assertTrue(form.is_valid(), form.errors)
 
+    def test_rejects_idna_equivalent_of_existing_domain(self):
+        domain = DomainFactory(name="xn--bcher-kva.example")
+        data = {**domain.__dict__, "name": "bücher.example."}
+
+        form = self.form_data(**data)
+
+        self.assertEqual(form.errors["name"].as_data()[0].code, "unique")
+
+    def test_allows_idna_equivalent_when_editing_same_domain(self):
+        domain = DomainFactory(name="bücher.example")
+        domain.refresh_from_db()
+        self.assertEqual(domain.name, "xn--bcher-kva.example")
+        form = self.form_data(**{**domain.__dict__, "name": "bücher.example"})
+        form.instance = domain
+
+        self.assertTrue(form.is_valid(), form.errors)
+
     def test_rejects_invalid_idn_characters(self):
         domain = DomainFactory()
         domain_dict = domain.__dict__.copy()
