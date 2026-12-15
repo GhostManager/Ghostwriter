@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 * Added the `idna` package to better validate the full range of valid domain name characters
+* Added a `unicode_domain` filter to convert Punycode domain names to unicode for the UI
 
 ### Fixed
 
