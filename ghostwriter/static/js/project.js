@@ -201,26 +201,32 @@ function download(url, filename) {
     });
 }
 
-// Script for Copying Text to Clipboard
-function copyToClipboard(element) {
-    let $temp = $('<input>');
-    $('body').append($temp);
-    $temp.val($(element).text().trim()).select();
-    // If Clipboard API is unavailable, use the deprecated `execCommand`
-    if (!navigator.clipboard) {
-        document.execCommand('copy');
-        // Otherwise, use the Clipboard API
-    } else {
-        navigator.clipboard.writeText($(element).text().trim()).then(
-            function () {
-                console.log('Copied element to clipboard')
-            })
-            .catch(
-                function () {
-                    console.log('Failed to copy element to clipboard')
-                });
+async function copyToClipboard(button) {
+    const value = button.textContent.trim();
+    try {
+        if (navigator.clipboard?.writeText) {
+            await navigator.clipboard.writeText(value);
+        } else {
+            const field = document.createElement('textarea');
+            field.value = value;
+            field.className = 'visually-hidden';
+            field.readOnly = true;
+            document.body.append(field);
+            try {
+                field.select();
+                if (!document.execCommand('copy')) {
+                    throw new Error('Clipboard copy failed');
+                }
+            } finally {
+                field.remove();
+                button.focus({ preventScroll: true });
+            }
+        }
+    } catch {
+        displayToastTop({ type: 'error', title: 'Could not copy', string: 'Check your browser’s clipboard permissions and try again.' });
+        return;
     }
-    $temp.remove();
+    displayToastTop({ type: 'success', title: 'Copied', string: 'Copied to clipboard.' });
 }
 
 // Animate the hamburger menu when opened
