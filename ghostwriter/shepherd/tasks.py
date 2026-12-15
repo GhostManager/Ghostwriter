@@ -88,10 +88,8 @@ def namecheap_reset_dns(namecheap_config, domain):
 
     logger.info("Attempting to reset DNS on Namecheap for %s", domain.name)
     try:
-        # Split domain name for the API call
-        domain_split = domain.name.split(".")
-        sld = domain_split[0]
-        tld = domain_split[1]
+        # Keep the complete suffix of the registered domain, such as co.uk.
+        sld, tld = domain.name.split(".", 1)
 
         # The Namecheap API call requires both usernames, a key, and a whitelisted IP
         req = session.get(

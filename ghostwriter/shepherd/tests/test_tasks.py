@@ -1,10 +1,12 @@
 """Tests for Shepherd background tasks."""
 
 # Standard Libraries
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
+from urllib.parse import parse_qs, urlsplit
 
 # Django Imports
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
 
 # Ghostwriter Libraries
 from ghostwriter.factories import (
@@ -15,7 +17,38 @@ from ghostwriter.factories import (
     VirusTotalConfigurationFactory,
 )
 from ghostwriter.modules.review import DomainReview, VirusTotalRequestError
-from ghostwriter.shepherd.tasks import check_domains
+from ghostwriter.shepherd.tasks import check_domains, namecheap_reset_dns
+
+
+class NamecheapResetDNSTests(SimpleTestCase):
+    @patch("ghostwriter.shepherd.tasks.requests.Session")
+    def test_sends_registered_domain_labels(self, mock_session):
+        config = Mock(api_username="api-user", api_key="test-key", username="user", client_ip="192.0.2.1")
+        request = mock_session.return_value.get
+        request.return_value = Mock(
+            ok=True,
+            content=(
+                b'<ApiResponse Status="OK"><CommandResponse>'
+                b'<DomainDNSSetHostsResult IsSuccess="true"/>'
+                b'</CommandResponse></ApiResponse>'
+            ),
+        )
+
+        for name, label, suffix in (
+            ("example.co.uk", "example", "co.uk"),
+            ("xn--bcher-kva.example", "xn--bcher-kva", "example"),
+            ("xn--bcher-kva.co.uk", "xn--bcher-kva", "co.uk"),
+        ):
+            with self.subTest(name=name):
+                request.reset_mock()
+                result = namecheap_reset_dns(config, SimpleNamespace(name=name))
+
+                self.assertEqual(result, {"result": "reset", "error": ""})
+                request.assert_called_once()
+                params = parse_qs(urlsplit(request.call_args.args[0]).query)
+                self.assertEqual(params["Command"], ["namecheap.domains.dns.setHosts"])
+                self.assertEqual(params["SLD"], [label])
+                self.assertEqual(params["TLD"], [suffix])
 
 
 class DomainHealthTaskTests(TestCase):
