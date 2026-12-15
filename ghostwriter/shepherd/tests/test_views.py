@@ -614,6 +614,14 @@ class DomainListViewTests(TestCase):
 class DomainDetailViewTests(TestCase):
     """Collection of tests for :view:`shepherd.DomainDetailView`."""
 
+    def test_domain_heading_displays_unicode(self):
+        domain = DomainFactory(name="xn--bcher-kva.example")
+        response = self.client_auth.get(domain.get_absolute_url())
+
+        self.assertContains(response, "<h2>bücher.example</h2>", html=True)
+        domain.refresh_from_db()
+        self.assertEqual(domain.name, "xn--bcher-kva.example")
+
     @classmethod
     def setUpTestData(cls):
         cls.domain = DomainFactory()

@@ -3,7 +3,21 @@
 # Django Imports
 from django import template
 
+# 3rd Party Libraries
+import idna
+
 register = template.Library()
+
+
+@register.filter
+def unicode_domain(value):
+    """Decode internationalized labels for display using normal template escaping."""
+    if not isinstance(value, str) or "xn--" not in value:
+        return value
+    try:
+        return idna.decode(value)
+    except idna.IDNAError:
+        return value
 
 
 @register.filter
