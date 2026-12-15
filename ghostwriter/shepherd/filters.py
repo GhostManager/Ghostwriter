@@ -1,5 +1,8 @@
 """This contains all the model filters used by the Shepherd application."""
 
+# Standard Libraries
+from unicodedata import normalize
+
 # Django Imports
 from django import forms
 from django.db.models import Q
@@ -20,6 +23,7 @@ from crispy_forms.layout import Div, HTML, ButtonHolder, Column, Layout, Row, Su
 # Ghostwriter Libraries
 from ghostwriter.modules.shared import search_tags
 from ghostwriter.shepherd.models import Domain, DomainStatus, HealthStatus, ServerStatus
+from ghostwriter.shepherd.validators import unicode_domain_name
 
 FILTER_ICON = format_html('<i class="fas fa-filter"></i>')
 TAG_ICON = format_html('<i class="fas fa-tag"></i>')
@@ -154,7 +158,20 @@ class DomainFilter(django_filters.FilterSet):
         """
         Search for a value that appears in either the :model:`shepherd.Domain` `name` and `categorization` fields.
         """
-        return queryset.filter(Q(name__icontains=value) | Q(categorization__icontains=value))
+        term = normalize("NFC", value).casefold()
+        # Punycode encodes complete labels, so encoding a partial query cannot reproduce a substring.
+        idn_names = (
+            queryset.filter(name__regex=r"(^|[.])xn--")
+            .prefetch_related(None)
+            .order_by()
+            .values_list("pk", "name")
+        )
+        unicode_matches = [
+            pk for pk, stored_name in idn_names.iterator() if term in unicode_domain_name(stored_name).casefold()
+        ]
+        return queryset.filter(
+            Q(name__icontains=value) | Q(categorization__icontains=value) | Q(pk__in=unicode_matches)
+        ).order_by("name")
 
 
 class ServerFilter(django_filters.FilterSet):

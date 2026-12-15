@@ -382,7 +382,7 @@
                     <td class="align-middle text-start"><span class="blurry">REDACTED</span></td>
                   {% endif %}
                   <td class="align-middle text-start"><a class="table-primary-link"
-                                              href="{{ domain.domain.get_absolute_url }}">{{ domain.domain.name|unicode_domain }}</a>
+                                              href="{{ domain.domain.get_absolute_url }}" data-bs-toggle="tooltip" title="{{ domain.domain.name }}">{{ domain.domain.name|unicode_domain }}</a>
                   </td>
                   <td class="align-middle text-start">{{ domain.activity_type }}</td>
                   <td class="align-middle text-start">{{ domain.end_date|date:"DATE_FORMAT" }}</td>

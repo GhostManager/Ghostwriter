@@ -831,7 +831,7 @@
               <tr>
                 <td nowrap class="text-start align-middle">
                                     <button type="button" data-bs-toggle="tooltip" data-bs-placement="top"
-                                          title="Copy {{ domain.domain.name|unicode_domain }}"
+                                          title="Copy {{ domain.domain.name|unicode_domain }}{% if domain.domain.name != domain.domain.name|unicode_domain %} ({{ domain.domain.name }}){% endif %}"
                                           aria-label="Copy {{ domain.domain.name|unicode_domain }}"
                                           onclick="copyToClipboard(this)" class="copy-link">
                                         {{ domain.domain.name|unicode_domain }}
@@ -1068,7 +1068,7 @@
               {% for connection in project.domainserverconnection_set.all %}
                 <tr>
                   <td id="delete-target-content-connection-{{ connection.id }}"
-                      class="align-middle text-start">{{ connection.subdomain }}.{{ connection.domain.domain.name|unicode_domain }}</td>
+                      class="align-middle text-start" data-bs-toggle="tooltip" title="{{ connection.subdomain }}.{{ connection.domain.domain.name }}">{{ connection.subdomain }}.{{ connection.domain.domain.name|unicode_domain }}</td>
                   {% if connection.static_server %}
                     <td class="align-middle text-start">{{ connection.static_server.server.ip_address }}</td>
                     <td class="align-middle text-start">{{ connection.static_server.server.name }}</td>

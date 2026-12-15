@@ -3,8 +3,8 @@
 # Django Imports
 from django import template
 
-# 3rd Party Libraries
-import idna
+# Ghostwriter Libraries
+from ghostwriter.shepherd.validators import unicode_domain_name
 
 register = template.Library()
 
@@ -12,12 +12,7 @@ register = template.Library()
 @register.filter
 def unicode_domain(value):
     """Decode internationalized labels for display using normal template escaping."""
-    if not isinstance(value, str) or "xn--" not in value:
-        return value
-    try:
-        return idna.decode(value)
-    except idna.IDNAError:
-        return value
+    return unicode_domain_name(value)
 
 
 @register.filter

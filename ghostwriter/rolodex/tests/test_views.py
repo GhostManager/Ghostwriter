@@ -1612,7 +1612,7 @@ class ProjectDetailViewTests(TestCase):
         button = soup.select_one("#domainTable button.copy-link")
         self.assertIsNotNone(button)
         self.assertEqual(button.get_text(strip=True), "bücher.example")
-        self.assertEqual(button["title"], "Copy bücher.example")
+        self.assertEqual(button["title"], "Copy bücher.example (xn--bcher-kva.example)")
         self.assertEqual(button["onclick"], "copyToClipboard(this)")
 
     def test_project_collection_tabs_show_item_counts(self):

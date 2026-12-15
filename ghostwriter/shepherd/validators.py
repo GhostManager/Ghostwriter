@@ -17,6 +17,16 @@ CANONICAL_DOMAIN_PATTERN = r"^[a-z0-9-]+([.][a-z0-9-]+)+$"
 SERVER_NAME_PATTERN = r"\A(?:[A-Za-z0-9](?:[A-Za-z0-9._-]{0,253}[A-Za-z0-9])?)?\Z"
 
 
+def unicode_domain_name(name):
+    """Return the readable spelling of a stored domain, with a fallback for invalid names."""
+    if not isinstance(name, str) or "xn--" not in name:
+        return name
+    try:
+        return idna.decode(name)
+    except idna.IDNAError:
+        return name
+
+
 @deconstructible
 class IDNADomainNameValidator(RegexValidator):
     """Validate a domain after converting its labels to IDNA ASCII form."""

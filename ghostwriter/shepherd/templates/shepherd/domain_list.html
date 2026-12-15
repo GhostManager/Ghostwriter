@@ -70,7 +70,7 @@
                 <tr>
                   <td class="align-middle text-start library-primary-cell" data-label="Domain">
                     <a class="table-primary-link library-primary-link" href="{{ domain.get_absolute_url }}">
-                      <span>{{ domain.name|unicode_domain }}</span>
+                      <span data-bs-toggle="tooltip" title="{{ domain.name }}">{{ domain.name|unicode_domain }}</span>
                       <i class="fas fa-arrow-right" aria-hidden="true"></i>
                     </a>
                   </td>

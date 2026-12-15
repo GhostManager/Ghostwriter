@@ -334,6 +334,11 @@ class DomainFormTests(TestCase):
 class DomainLinkFormTests(TestCase):
     """Collection of tests for :form:`shepherd.DomainLinkForm`."""
 
+    def test_domain_selector_displays_unicode_and_submits_checkout_id(self):
+        checkout = HistoryFactory(project=self.project, domain__name="xn--bcher-kva.example")
+        field = DomainLinkForm(project=self.project)["domain"]
+        self.assertInHTML(f'<option value="{checkout.pk}">bücher.example ({checkout.activity_type})</option>', str(field))
+
     @classmethod
     def setUpTestData(cls):
         cls.project = ProjectFactory()
