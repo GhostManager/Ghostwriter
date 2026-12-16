@@ -23,8 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * Fixed objectives without a deadline causing issues for report generation (Closes #1025; PR #1028)
 * Fixed the domain name validator not accepting some valid IDNA characters for international domains (Closes #1029; PR #1030)
-* Fixed user creation error when simultaneously uploading a user avatar image (Closes #1032; PR )
-* Fixed uniqueness check on client codenames (Closes #1033; PR )
+* Fixed user creation error when simultaneously uploading a user avatar image (Closes #1032; PR #1035)
+* Fixed uniqueness check on client codenames (Closes #1033; PR #1035)
 
 ## [7.3.8] - 5 December 2026
 
