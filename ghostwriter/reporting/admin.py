@@ -55,6 +55,7 @@ class EvidenceAdmin(admin.ModelAdmin):
     list_filter = ("uploaded_by", "tags")
     list_display_links = ("friendly_name", "upload_date", "uploaded_by")
     readonly_fields = ("document_download_link",)
+
     fieldsets = (
         (
             "Evidence Document",
@@ -73,6 +74,10 @@ class EvidenceAdmin(admin.ModelAdmin):
 
     class Media:
         js = ('js/admin/evidence_admin.js',)
+
+    def get_readonly_fields(self, request, obj=None):
+        fields = super().get_readonly_fields(request, obj)
+        return (*fields, "report") if obj else fields
 
     @staticmethod
     def _document_available(obj):
