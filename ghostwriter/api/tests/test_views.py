@@ -4351,6 +4351,7 @@ class GraphqlEvidenceUpdateEventTests(TestCase):
 
     def test_graphql_evidence_delete_event(self):
         self.assertTrue(os.path.exists(self.deleted_evidence.document.path))
+        Evidence.objects.filter(pk=self.deleted_evidence.pk).delete()
         response = self.client.post(
             self.uri,
             content_type="application/json",
@@ -4366,6 +4367,30 @@ class GraphqlEvidenceUpdateEventTests(TestCase):
         self.assertEqual(
             self.finding.mitigation, "<p>Here is some evidence:</p><p></p>"
         )
+
+    def test_evidence_cleanup_skips_invalid_paths_and_files_still_in_use(self):
+        other_evidence = EvidenceFactory()
+        current_name = self.deleted_evidence.document.name
+        Evidence.objects.filter(pk=self.deleted_evidence.pk).delete()
+        EvidenceFactory(report=self.finding.report, document=current_name)
+        Evidence.objects.filter(pk=other_evidence.pk).delete()
+        for name, path in (
+            (other_evidence.document.name, other_evidence.document.path),
+            (self.report_evidence.document.path, self.report_evidence.document.path),
+            (current_name, self.deleted_evidence.document.path),
+        ):
+            with self.subTest(name=name):
+                self.assertTrue(os.path.isfile(path))
+                delete_data = copy.deepcopy(self.delete_data)
+                delete_data["event"]["data"]["old"]["document"] = name
+                response = self.client.post(
+                    self.uri,
+                    content_type="application/json",
+                    data=delete_data,
+                    HTTP_HASURA_ACTION_SECRET=ACTION_SECRET,
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertTrue(os.path.isfile(path))
 
 
 # Tests related to CBVs for :model:`api:APIKey`
@@ -6872,6 +6897,21 @@ class GraphqlDownloadEvidenceViewTests(TestCase):
         _, self.user_token = generate_user_jwt(self.user)
         _, self.manager_token = generate_user_jwt(self.manager)
         _, self.other_user_token = generate_user_jwt(self.other_user)
+
+    def test_download_rejects_legacy_path_owned_by_another_report(self):
+        other_evidence = EvidenceFactory()
+        Evidence.objects.filter(pk=self.evidence.pk).update(document=other_evidence.document.name)
+
+        response = self.client.post(
+            self.uri,
+            {"input": {"evidenceId": self.evidence.id}},
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {self.user_token}",
+            HTTP_HASURA_ACTION_SECRET=ACTION_SECRET,
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.NOT_FOUND)
+        self.assertEqual(response.json()["extensions"]["code"], "EvidenceFileNotFound")
 
     def test_download_evidence_unauthorized_no_secret(self):
         """Test that request without action secret is rejected."""

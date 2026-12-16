@@ -29,7 +29,7 @@ from ghostwriter.modules.reportwriter.richtext.ooxml import (
     BaseHtmlToOOXML,
     parse_styles,
 )
-from ghostwriter.reporting.models import EvidenceImageAlignment, ReportTemplate
+from ghostwriter.reporting.models import Evidence, EvidenceImageAlignment, ReportTemplate
 
 logger = logging.getLogger(__name__)
 
@@ -634,8 +634,9 @@ class HtmlToDocxWithEvidence(HtmlToDocx):
         self.current_bookmark_id += 1
 
     def make_evidence(self, par, evidence):
-        file_path = settings.MEDIA_ROOT + "/" + evidence["path"]
-        if not os.path.exists(file_path):
+        path = Evidence.resolve_document_path(evidence.get("path"), evidence.get("report_id"))
+        file_path = str(path)
+        if not path.is_file():
             raise FileNotFoundError(file_path)
 
         extension = file_path.split(".")[-1].lower()

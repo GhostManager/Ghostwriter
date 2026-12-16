@@ -5,7 +5,6 @@ import logging
 import os
 from datetime import datetime
 import mimetypes
-from os.path import exists
 
 # Django Imports
 from django.contrib import messages
@@ -539,23 +538,22 @@ class ReportClone(RoleBasedAccessControlMixin, SingleObjectMixin, View):
                     observation.save()
 
                 for evidence in Evidence.objects.filter(report_id=old_pk):
-                    if exists(evidence.document.path):
-                        evidence_file = File(evidence.document, os.path.basename(evidence.document.name))
-                        evidence.report = report_to_clone
-                        evidence._current_evidence = None
-                        evidence.document = evidence_file
-                        evidence.pk = None
-                        evidence.save()
-                    else:
-                        logger.warning(
-                            "Evidence file not found: %s",
-                            evidence.document.path,
-                        )
+                    try:
+                        source = evidence.get_document_path().open("rb")
+                    except FileNotFoundError:
+                        logger.warning("Evidence file unavailable for evidence %s", evidence.pk)
                         messages.warning(
                             self.request,
                             f"An evidence file was missing and could not be copied: {evidence.friendly_name} ({os.path.basename(evidence.document.name)})",
                             extra_tags="alert-warning",
                         )
+                        continue
+                    with source:
+                        evidence.report = report_to_clone
+                        evidence._current_evidence = None
+                        evidence.document = File(source, name=evidence.filename)
+                        evidence.pk = None
+                        evidence.save()
 
                 logger.info(
                     "Cloned %s %s by request of %s",
@@ -848,12 +846,9 @@ class EvidenceDelete(RoleBasedAccessControlMixin, DeleteView):
 
     def form_valid(self, form):
         res = super().form_valid(form)
-        message = "Successfully deleted the evidence and associated file."
-        if os.path.isfile(self.object.document.name):
-            message = "Successfully deleted the evidence, but could not delete the associated file."
         messages.success(
             self.request,
-            message,
+            "Successfully deleted the evidence entry.",
             extra_tags="alert-success",
         )
         return res
@@ -881,7 +876,10 @@ class EvidenceDownload(RoleBasedAccessControlMixin, SingleObjectMixin, View):
 
     def get(self, *args, **kwargs):
         obj = self.get_object()
-        file_path = obj.document.path
+        try:
+            file_path = obj.get_document_path()
+        except FileNotFoundError as error:
+            raise Http404 from error
         if os.path.exists(file_path):
             # Detect the content type
             content_type, _ = mimetypes.guess_type(file_path)

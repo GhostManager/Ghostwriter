@@ -4,6 +4,7 @@
 import json
 import logging
 import os
+from pathlib import Path
 
 # Django Imports
 from django.conf import settings
@@ -1025,6 +1026,33 @@ class Evidence(models.Model):
 
     def __str__(self):
         return f"{self.friendly_name} @ {self.document.name}"
+
+    @classmethod
+    def resolve_document_path(cls, name, report_id):
+        """Resolve a stored upload belonging to the report, rejecting aliases and symlinks."""
+        parts = name.split("/") if name else []
+        if (
+            report_id is None
+            or len(parts) < 3
+            or parts[:2] != ["evidence", str(report_id)]
+            or any(part in {"", ".", ".."} for part in parts[2:])
+            or "\\" in name
+        ):
+            raise FileNotFoundError("Invalid evidence file")
+
+        storage = cls._meta.get_field("document").storage
+        try:
+            root = Path(storage.path("")).resolve()
+            path = Path(storage.path(name)).resolve()
+        except (OSError, RuntimeError, ValueError) as error:
+            raise FileNotFoundError("Invalid evidence file") from error
+        if path != root.joinpath(*parts):
+            raise FileNotFoundError("Invalid evidence file")
+        return path
+
+    def get_document_path(self):
+        """Return the filesystem path for this evidence's upload."""
+        return self.resolve_document_path(self.document.name, self.report_id)
 
     @property
     def filename(self):

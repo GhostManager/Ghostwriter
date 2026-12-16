@@ -74,9 +74,16 @@ class EvidenceAdmin(admin.ModelAdmin):
     class Media:
         js = ('js/admin/evidence_admin.js',)
 
+    @staticmethod
+    def _document_available(obj):
+        try:
+            return obj.get_document_path().is_file()
+        except FileNotFoundError:
+            return False
+
     def document_link(self, obj):
         """Display the document filename as a clickable link in the list view for viewing."""
-        if obj.document and os.path.exists(obj.document.path):
+        if self._document_available(obj):
             return format_html(
                 '<a href="{url}?view=true">{filename}</a>',
                 url=reverse("reporting:evidence_download", args=[obj.id]),
@@ -87,7 +94,7 @@ class EvidenceAdmin(admin.ModelAdmin):
 
     def document_download_link(self, obj):
         """Display a download link in the detail view."""
-        if obj.document and obj.id and os.path.exists(obj.document.path):
+        if obj.id and self._document_available(obj):
             filename = os.path.basename(obj.document.name)
             return format_html(
                 '<a href="{url}" download="{filename}">{filename}</a>',

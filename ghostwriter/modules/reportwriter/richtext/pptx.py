@@ -1,10 +1,6 @@
 
 # Standard Libraries
 import logging
-import os
-
-# Django Imports
-from django.conf import settings
 
 # 3rd Party Libraries
 from pptx.dml.color import RGBColor as PptxRGBColor
@@ -15,6 +11,7 @@ from pptx.util import Inches, Pt
 # Ghostwriter Libraries
 from ghostwriter.modules.reportwriter.extensions import IMAGE_EXTENSIONS, TEXT_EXTENSIONS
 from ghostwriter.modules.reportwriter.richtext.ooxml import BaseHtmlToOOXML
+from ghostwriter.reporting.models import Evidence
 
 logger = logging.getLogger(__name__)
 
@@ -235,13 +232,13 @@ class HtmlToPptxWithEvidence(HtmlToPptx):
 
     @staticmethod
     def make_evidence(slide, evidence):
-        file_path = settings.MEDIA_ROOT + "/" + evidence["path"]
-        if not os.path.exists(file_path):
-            raise FileNotFoundError(file_path)
+        path = Evidence.resolve_document_path(evidence.get("path"), evidence.get("report_id"))
+        if not path.is_file():
+            raise FileNotFoundError(path)
 
-        extension = file_path.split(".")[-1].lower()
+        extension = path.suffix[1:].lower()
         if extension in TEXT_EXTENSIONS:
-            with open(file_path, "r") as evidence_file:
+            with path.open("r") as evidence_file:
                 evidence_text = evidence_file.read()
 
             top = Inches(1.65)
@@ -263,4 +260,4 @@ class HtmlToPptxWithEvidence(HtmlToPptx):
             top = Inches(1.65)
             left = Inches(8)
             width = Inches(4.5)
-            slide.shapes.add_picture(file_path, left, top, width=width)
+            slide.shapes.add_picture(str(path), left, top, width=width)

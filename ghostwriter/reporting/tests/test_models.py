@@ -661,6 +661,22 @@ class ReportModelTests(TestCase):
         self.assertEqual(new_report.project.client, client)
         self.assertIsNone(new_report.pptx_template)
 
+    def test_archive_aborts_on_invalid_unreferenced_evidence(self):
+        report = ReportFactory()
+        owner = EvidenceFactory()
+        evidence = EvidenceFactory(report=report, document=owner.document.name)
+
+        with self.assertRaisesRegex(FileNotFoundError, "Invalid evidence file"):
+            archive_report(report)
+
+        report.refresh_from_db()
+        self.assertFalse(report.archived)
+        self.assertFalse(report.complete)
+        self.assertFalse(report.delivered)
+        self.assertFalse(report.project.archive_set.exists())
+        self.assertTrue(report.evidence_set.filter(pk=evidence.pk).exists())
+        self.assertTrue(owner.get_document_path().is_file())
+
     def test_archive_rejects_client_scoped_template_for_other_client(self):
         report = ReportFactory()
         report.docx_template = ReportDocxTemplateFactory(client=ClientFactory())
