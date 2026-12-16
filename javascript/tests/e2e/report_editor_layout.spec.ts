@@ -22,8 +22,18 @@ async function renderWritingPane(page: Page, theme = "light") {
                 <div class="engagement-context-label">Working on</div>
                 <div class="engagement-context-empty">Working report</div>
             </aside>
-            <section class="page-content report-field-workspace">
-                <header><h1>Edit narrative</h1></header>
+            <div class="page-content">
+              <div class="report-field-workspace">
+                <header class="detail-page-heading resource-detail-heading mb-2">
+                    <div class="resource-form-page-heading">
+                        <span class="detail-eyebrow">Report Extra Field</span>
+                        <h1>Edit narrative</h1>
+                        <p>Changes to this field save automatically while collaboration is connected.</p>
+                    </div>
+                    <div class="detail-page-heading-actions">
+                        <a class="btn btn-outline-primary btn-sm" href="#extra-fields">Back to report</a>
+                    </div>
+                </header>
                 <div class="resource-form-shell">
                     <div id="collab-form-container">
                         <div class="form-group col-md-12 report-field-form-group">
@@ -37,7 +47,8 @@ async function renderWritingPane(page: Page, theme = "light") {
                         <footer class="report-field-footer">Connected</footer>
                     </div>
                 </div>
-            </section>
+              </div>
+            </div>
           </main></div>
         </body></html>
     `);
@@ -90,6 +101,8 @@ test.describe("report field writing pane", () => {
     }) => {
         await page.setViewportSize({ width: 1440, height: 900 });
         await renderWritingPane(page);
+        const toolbar = page.locator(".control-group");
+        const before = (await toolbar.boundingBox())!;
         await page.locator(".tiptap").evaluate((editor) => {
             for (let index = 0; index < 60; index++) {
                 const paragraph = document.createElement("p");
@@ -97,8 +110,12 @@ test.describe("report field writing pane", () => {
                 editor.appendChild(paragraph);
             }
         });
-        const toolbar = page.locator(".control-group");
-        const before = (await toolbar.boundingBox())!;
+        const help = (await page
+            .locator(".resource-form-page-heading p")
+            .boundingBox())!;
+        expect((await toolbar.boundingBox())!.y).toBeGreaterThanOrEqual(
+            help.y + help.height
+        );
         await page.locator(".collab-editor-content").evaluate((content) => {
             content.scrollTop = content.scrollHeight;
         });

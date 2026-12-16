@@ -112,6 +112,11 @@
         );
         min-height: 20rem;
 
+        // Reserve the heading's full height even when the narrative overflows.
+        > .detail-page-heading {
+            flex: 0 0 auto;
+        }
+
         > .resource-form-shell,
         #collab-form-container,
         #collab-form-container > .form-group {
