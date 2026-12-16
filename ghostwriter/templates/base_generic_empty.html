@@ -46,7 +46,7 @@
 
   <!-- Ghostwriter JS & CSS -->
   <script src="{% static 'js/project.js' %}"></script>
-  <script src="{% static 'js/active-report.js' %}"></script>
+  <script src="{% static 'js/active-report.js' %}?v={{ VERSION }}-working-report-picker"></script>
   <link rel="stylesheet" href="{% static 'css/styles.css' %}?v={{ VERSION }}-scroll1"/>
   <link rel="stylesheet" href="{% static 'css/design_system.css' %}?v={{ VERSION }}-ui40"/>
 
@@ -157,7 +157,6 @@
     });
   })(jQuery);
 
-  {% comment %} Persist the working report in browser storage across login sessions {% endcomment %}
   GhostwriterActiveReport.init({
     reportUrlTemplate: '{% url 'reporting:report_detail' 0 %}',
     activationUrlTemplate: '{% url 'reporting:ajax_activate_report' 0 %}',

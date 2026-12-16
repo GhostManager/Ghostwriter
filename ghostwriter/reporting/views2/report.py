@@ -31,7 +31,7 @@ from channels.layers import get_channel_layer
 from ghostwriter.api.utils import RoleBasedAccessControlMixin, get_reports_list, get_templates_list
 from ghostwriter.commandcenter.models import BloodHoundConfiguration, ExtraFieldSpec, ReportConfiguration
 from ghostwriter.commandcenter.views import CollabModelUpdate, ExtraFieldJsonView, ExtraFieldRichTextPreviewView
-from ghostwriter.home.working_context import record_recent_report
+from ghostwriter.home.working_context import clear_working_report, set_working_report
 from ghostwriter.modules.exceptions import MissingTemplate
 from ghostwriter.modules.reportwriter.base import ReportExportTemplateError
 from ghostwriter.modules.reportwriter.log_dependencies import preview_template_variables
@@ -463,8 +463,6 @@ class ReportCreate(RoleBasedAccessControlMixin, CreateView):
         for spec in ExtraFieldSpec.objects.filter(target_model=Report._meta.label):
             form.instance.extra_fields[spec.internal_name] = spec.initial_value()
 
-        self.request.session["active_report"] = {}
-        self.request.session["active_report"]["title"] = form.instance.title
         return super().form_valid(form)
 
     def get_initial(self):
@@ -474,9 +472,7 @@ class ReportCreate(RoleBasedAccessControlMixin, CreateView):
         return super().get_initial()
 
     def get_success_url(self):
-        self.request.session["active_report"]["id"] = self.object.pk
-        self.request.session.modified = True
-        record_recent_report(self.request.user, self.object.pk)
+        set_working_report(self.request.user, self.object.pk)
         messages.success(
             self.request,
             "Report created and set as your working report. Library quick-adds will go here.",
@@ -559,12 +555,7 @@ class ReportDelete(RoleBasedAccessControlMixin, DeleteView):
         return redirect("reporting:reports")
 
     def get_success_url(self):
-        # Clear the user's session if the deleted report is their working report.
-        if self.object.pk == self.request.session.get("active_report", {}).get("id"):
-            self.request.session["active_report"] = {}
-            self.request.session["active_report"]["id"] = ""
-            self.request.session["active_report"]["title"] = ""
-        self.request.session.modified = True
+        clear_working_report(self.request, self.object.pk)
         messages.warning(
             self.request,
             "Successfully deleted the report and associated evidence files",

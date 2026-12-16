@@ -4,6 +4,8 @@
 from collections import OrderedDict
 
 # Django Imports
+from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.urls import reverse
 
 # Ghostwriter Libraries
@@ -13,6 +15,14 @@ from ghostwriter.rolodex.models import Client, Project
 WORKSPACE_PREFERENCES_VERSION = 1
 PINNABLE_WORK_TYPES = ("client", "project", "report")
 RECENT_REPORT_LIMIT = 6
+
+
+def _positive_id(value):
+    try:
+        value = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return value if value > 0 else None
 
 
 def normalize_workspace_preferences(preferences):
@@ -56,11 +66,14 @@ def normalize_workspace_preferences(preferences):
         if len(recent_reports) == RECENT_REPORT_LIMIT:
             break
 
-    return {
+    normalized = {
         "version": WORKSPACE_PREFERENCES_VERSION,
         "pinned": pinned,
         "recent_reports": recent_reports,
     }
+    if "working_report_id" in preferences:
+        normalized["working_report_id"] = _positive_id(preferences["working_report_id"])
+    return normalized
 
 
 def get_workspace_preferences(user):
@@ -76,21 +89,88 @@ def save_workspace_preferences(user, preferences):
     return normalized
 
 
-def record_recent_report(user, report_id):
-    """Put ``report_id`` at the front of the user's recent report history."""
-    preferences = get_workspace_preferences(user)
+def _working_report_id(request, preferences):
+    if "working_report_id" in preferences:
+        return preferences["working_report_id"]
+
+    # Existing sessions and recent selections predate the explicit preference.
+    legacy_report = request.session.get("active_report")
+    if isinstance(legacy_report, dict) and "id" in legacy_report:
+        return _positive_id(legacy_report["id"])
+    return next(iter(preferences["recent_reports"]), None)
+
+
+def get_working_report_id(request):
+    """Return the selected ID. Callers that use it must check report access."""
+    if not request.user.is_authenticated:
+        return None
+    preferences = get_workspace_preferences(request.user)
+    report_id = _working_report_id(request, preferences)
+    legacy = request.session.get("active_report")
+    if report_id and "working_report_id" not in preferences and isinstance(legacy, dict) and "id" in legacy:
+        return _promote_legacy_selection(request.user, report_id)
+    return report_id
+
+
+@transaction.atomic
+def _promote_legacy_selection(user, report_id):
+    preferences = _locked_workspace_preferences(user)
+    if "working_report_id" in preferences:
+        return preferences["working_report_id"]
+    report = Report.objects.select_related("project").filter(pk=report_id).first()
+    if report and report.user_can_edit(user):
+        preferences["working_report_id"] = report_id
+        save_workspace_preferences(user, preferences)
+    return report_id
+
+
+def get_working_report(request):
+    """Resolve the selection to an editable report once per request."""
+    if not hasattr(request, "_working_report"):
+        report = None
+        report_id = get_working_report_id(request)
+        if report_id is not None:
+            report = (
+                Report.objects.select_related("project", "project__client", "project__project_type")
+                .filter(pk=report_id)
+                .first()
+            )
+        request._working_report = report if report and report.user_can_edit(request.user) else None
+    return request._working_report
+
+
+def _locked_workspace_preferences(user):
+    locked_user = get_user_model().objects.select_for_update().only("workspace_preferences").get(pk=user.pk)
+    return get_workspace_preferences(locked_user)
+
+
+@transaction.atomic
+def set_working_report(user, report_id):
+    """Save the selected report and record it in the user's recent report history."""
+    preferences = _locked_workspace_preferences(user)
+    preferences["working_report_id"] = report_id
     recent_reports = [
-        item for item in preferences["recent_reports"] if item != int(report_id)
+        item for item in preferences["recent_reports"] if item != report_id
     ]
-    preferences["recent_reports"] = [int(report_id), *recent_reports][
+    preferences["recent_reports"] = [report_id, *recent_reports][
         :RECENT_REPORT_LIMIT
     ]
     save_workspace_preferences(user, preferences)
 
 
+@transaction.atomic
+def clear_working_report(request, report_id):
+    """Clear a deleted selection while preserving any newer selection."""
+    preferences = _locked_workspace_preferences(request.user)
+    if _working_report_id(request, preferences) == report_id:
+        preferences["working_report_id"] = None
+        save_workspace_preferences(request.user, preferences)
+
+
+@transaction.atomic
 def toggle_pinned_work(user, item_type, object_id):
     """Toggle a permission-checked work object in the user's pinned list."""
-    preferences = get_workspace_preferences(user)
+    preferences = _locked_workspace_preferences(user)
     key = {"type": item_type, "id": int(object_id)}
     is_pinned = key in preferences["pinned"]
     if is_pinned:
