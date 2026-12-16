@@ -529,7 +529,10 @@ class HasuraCheckoutView(JwtRequiredMixin, HasuraActionView):
             else:
                 object_id = self.input["serverId"]
             try:
-                self.object = self.model.objects.get(id=object_id)
+                objects = self.model.objects
+                if self.status_model == DomainStatus:
+                    objects = objects.select_for_update()
+                self.object = objects.get(id=object_id)
             except (Domain.DoesNotExist, StaticServer.DoesNotExist):
                 return JsonResponse(
                     utils.generate_hasura_error_payload(
@@ -543,7 +546,17 @@ class HasuraCheckoutView(JwtRequiredMixin, HasuraActionView):
                 self.unavailable_status = DomainStatus.objects.get(
                     domain_status="Unavailable"
                 )
-                if self.object.domain_status == self.unavailable_status:
+                if self.object.is_expired():
+                    return JsonResponse(
+                        utils.generate_hasura_error_payload("Domain is expired", "DomainExpired"),
+                        status=400,
+                    )
+                if self.object.registrar_locked:
+                    return JsonResponse(
+                        utils.generate_hasura_error_payload("Domain is locked by its registrar", "DomainLocked"),
+                        status=400,
+                    )
+                if not self.object.can_checkout:
                     return JsonResponse(
                         utils.generate_hasura_error_payload(
                             "Domain is unavailable", "DomainUnavailable"
@@ -588,6 +601,11 @@ class HasuraCheckoutView(JwtRequiredMixin, HasuraActionView):
                     utils.generate_hasura_error_payload(
                         "End date is before start date", "InvalidDates"
                     ),
+                    status=400,
+                )
+            if self.status_model == DomainStatus and self.end_date.date() < date.today():
+                return JsonResponse(
+                    utils.generate_hasura_error_payload("A new domain checkout cannot end in the past.", "InvalidDates"),
                     status=400,
                 )
             # Set the optional inputs (keys will not always exist)
@@ -1398,9 +1416,21 @@ class GraphqlSaveDomain(JwtRequiredMixin, HasuraActionView):
                 utils.generate_hasura_error_payload("Invalid domain fields", "InvalidRequestBody"), status=400
             )
 
+        for field in ("registrar", "description", "burnedExplanation"):
+            if field in values and values[field] is None:
+                return JsonResponse(
+                    utils.generate_hasura_error_payload(f"{field} cannot be null.", "InvalidDomain"), status=400
+                )
+
         try:
             with transaction.atomic():
                 domain = Domain() if domain_id is None else Domain.objects.select_for_update().get(pk=domain_id)
+                if domain_id is not None and "domainStatusId" in values:
+                    status_id = Domain._meta.get_field("domain_status").target_field.to_python(values["domainStatusId"])
+                    if status_id != domain.domain_status_id and domain.current_checkout():
+                        raise ValidationError(
+                            "Wait for this domain's checkout to end or release it before trying to change inventory status."
+                        )
                 values = values.copy()
                 if "name" in values:
                     values["name"] = validate_inventory_domain_name.canonicalize(values["name"])
@@ -1438,22 +1468,13 @@ class GraphqlCheckoutDomain(HasuraCheckoutView):
         "endDate",
     ]
 
+    @transaction.atomic
     def post(self, request, *args, **kwargs):
         # Run the shared checkout validation first.
         result = self.validate_checkout_request()
         # If validation fails, return the error response
         if result:
             return result
-        # Otherwise, continue with the logic specific to this checkout action
-        expired = self.object.expiration < date.today()
-        if expired:
-            return JsonResponse(
-                utils.generate_hasura_error_payload(
-                    "Domain is expired", "DomainExpired"
-                ),
-                status=400,
-            )
-
         try:
             if not self.description:
                 self.description = ""
@@ -1471,7 +1492,7 @@ class GraphqlCheckoutDomain(HasuraCheckoutView):
             # Update the domain status and commit it
             self.object.last_used_by = self.user_obj
             self.object.domain_status = self.unavailable_status
-            self.object.save()
+            self.object.save(update_fields=["last_used_by", "domain_status"])
             data = {
                 "result": "success",
             }
@@ -2142,12 +2163,23 @@ class GraphqlUserCreate(JwtRequiredMixin, HasuraActionView):
 class GraphqlDomainUpdateEvent(HasuraEventView):
     """Event webhook to fire :model:`shepherd.Domain` signals."""
 
+    @transaction.atomic
     def post(self, request, *args, **kwargs):
-        instance = Domain.objects.get(id=self.new_data["id"])
-        instance.expired = False
-        if instance.domain_status.domain_status == "Expired":
-            instance.expired = True
-        instance.save()
+        instance = Domain.objects.select_for_update().get(id=self.new_data["id"])
+        fields = ["name"]
+        old = self.old_data or {}
+        expiration_changed = old.get("expiration") != self.new_data.get("expiration")
+        registration_changed = expiration_changed or old.get("auto_renew") != self.new_data.get("auto_renew")
+        marked_expired = self.new_data.get("expired") and not old.get("expired")
+        registration_matches = (
+            instance.expiration.isoformat() == self.new_data.get("expiration")
+            and instance.auto_renew == self.new_data.get("auto_renew")
+            and instance.expired == self.new_data.get("expired")
+        )
+        if (not old or registration_changed) and not marked_expired and registration_matches:
+            instance.expired = instance.should_mark_expired(expiration_changed=expiration_changed)
+            fields.append("expired")
+        instance.save(update_fields=fields)
         return JsonResponse(self.data, status=self.status)
 
 

@@ -95,7 +95,6 @@ update_permissions:
       columns:
         - activity_type_id
         - client_id
-        - domain_id
         - end_date
         - description
         - project_id
@@ -109,7 +108,6 @@ update_permissions:
       columns:
         - activity_type_id
         - client_id
-        - domain_id
         - end_date
         - description
         - project_id
