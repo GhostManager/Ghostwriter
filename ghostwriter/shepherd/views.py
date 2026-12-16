@@ -244,8 +244,8 @@ class DomainRelease(RoleBasedAccessControlMixin, SingleObjectMixin, View):
         obj = self.get_object()
         with transaction.atomic():
             domain_instance = Domain.objects.select_for_update().get(pk=obj.domain_id)
-            current = domain_instance.current_checkout()
-            if current != obj:
+            current = domain_instance.latest_checkout()
+            if domain_instance.domain_status.domain_status != "Unavailable" or current != obj:
                 return JsonResponse(
                     {"result": "error", "message": "This is no longer the current checkout."}, status=409
                 )
@@ -255,8 +255,9 @@ class DomainRelease(RoleBasedAccessControlMixin, SingleObjectMixin, View):
                 )
             domain_instance.domain_status = DomainStatus.objects.get(domain_status="Available")
             domain_instance.save(update_fields=["domain_status"])
-            current.end_date = date.today()
-            current.save(update_fields=["end_date"])
+            if current.end_date > date.today():
+                current.end_date = date.today()
+                current.save(update_fields=["end_date"])
         data = {"result": "success", "message": "Domain successfully released."}
         logger.info(
             "Released %s %s by request of %s",

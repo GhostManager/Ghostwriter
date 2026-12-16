@@ -1666,6 +1666,25 @@ class HasuraCheckoutTests(TestCase):
         self.domain.refresh_from_db()
         self.assertEqual(self.domain.domain_status, self.domain_unavailable)
 
+    def test_graphql_checkout_domain_rolls_back_when_domain_save_fails_validation(self):
+        type(self.domain).objects.filter(pk=self.domain.pk).update(
+            creation=date.today() + timedelta(days=2),
+            expiration=date.today() + timedelta(days=1),
+        )
+        _, token = generate_user_jwt(self.user)
+        response = self.client.post(
+            self.domain_uri,
+            data=self.generate_domain_data(self.project.pk, self.domain.pk, self.activity.pk),
+            content_type="application/json",
+            HTTP_HASURA_ACTION_SECRET=ACTION_SECRET,
+            HTTP_AUTHORIZATION=f"Bearer {token}",
+        )
+
+        self.assertEqual(response.status_code, 422)
+        self.assertFalse(self.domain.history_set.exists())
+        self.domain.refresh_from_db()
+        self.assertEqual(self.domain.domain_status, self.domain_available)
+
     def test_graphql_checkout_server(self):
         _, token = generate_user_jwt(self.user)
         data = self.generate_server_data(
