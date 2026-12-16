@@ -212,6 +212,8 @@ class DomainAdmin(ImportExportModelAdmin):
         if not change or {"expiration", "auto_renew"}.intersection(form.changed_data):
             obj.expired = obj.should_mark_expired(expiration_changed="expiration" in form.changed_data)
         super().save_model(request, obj, form, change)
+        if change and "health_status" in form.changed_data and form.cleaned_data["virustotal_recovery"]:
+            Domain.objects.filter(pk=obj.pk).update(virustotal_recovery=True)
 
     def tag_list(self, obj):
         return ", ".join(o.name for o in obj.tags.all())

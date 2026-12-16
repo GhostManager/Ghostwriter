@@ -344,7 +344,13 @@ def check_domains(domain_id=None):
         if "error" in review:
             # A missing report is the only per-domain request error
             # Other HTTP failures abort the batch
-            domains.filter(pk=pk, name=domain.name).update(virustotal_retry_after=date.today() + timedelta(days=7))
+            # A successful report takes precedence over a missing report from the same revision.
+            updated = domains.filter(
+                pk=pk, name=domain.name, virustotal_review_revision=domain.virustotal_review_revision
+            ).update(virustotal_retry_after=date.today() + timedelta(days=7))
+            if not updated:
+                result["change"] = "domain changed during recheck"
+                continue
             result["change"] = "error"
             domain_updates["errors"][domain.name] = review["error"]
             continue

@@ -747,6 +747,19 @@ class DomainHealthTaskTests(TestCase):
                 self.assertEqual(mock_sleep.call_count, 2)
 
     @patch("ghostwriter.modules.review.DomainReview.session.get")
+    def test_stale_missing_report_does_not_set_cooldown(self, mock_get):
+        def missing_report(*args, **kwargs):
+            Domain.objects.filter(pk=self.domain.pk).update(virustotal_review_revision=1)
+            return Mock(ok=False, status_code=404)
+
+        mock_get.side_effect = missing_report
+        results = check_domains(self.domain.pk)
+
+        self.domain.refresh_from_db()
+        self.assertIsNone(self.domain.virustotal_retry_after)
+        self.assertEqual(results[self.domain.pk]["change"], "domain changed during recheck")
+
+    @patch("ghostwriter.modules.review.DomainReview.session.get")
     def test_missing_report_skips_requests_until_retry_date(self, mock_get):
         mock_get.return_value = Mock(ok=False, status_code=404)
         check_domains(self.domain.pk)
