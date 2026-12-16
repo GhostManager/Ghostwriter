@@ -7,17 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [7.3.9] - 14 December 2026
+## [7.3.9] - 16 December 2026
 
 ### Added
 
 * Added the `idna` package to better validate the full range of valid domain name characters
 * Added a `unicode_domain` filter to convert Punycode domain names to unicode for the UI
 
+### Changed
+
+* Moved active report tracking from the browser's localStorage to the server-side `workspace_preferences` introduced in v7.3.0
+  * Selections now follow users between browsers and workstations
+
 ### Fixed
 
 * Fixed objectives without a deadline causing issues for report generation (Closes #1025; PR #1028)
 * Fixed the domain name validator not accepting some valid IDNA characters for international domains (Closes #1029; PR #1030)
+* Fixed user creation error when simultaneously uploading a user avatar image (Closes #1032; PR )
+* Fixed uniqueness check on client codenames (Closes #1033; PR )
 
 ## [7.3.8] - 5 December 2026
 
