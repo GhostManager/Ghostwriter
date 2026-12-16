@@ -37,7 +37,7 @@ def release_domain_on_delete(sender, instance, **kwargs):
     when the latest :model:`shepherd.History` is deleted.
     """
     domain = Domain.objects.select_for_update().get(pk=instance.domain_id)
-    if domain.current_checkout() == instance:
+    if domain.domain_status.domain_status == "Unavailable" and domain.latest_checkout() == instance:
         available_status = DomainStatus.objects.get(domain_status="Available")
         domain.domain_status = available_status
         domain.save(update_fields=["domain_status"])
