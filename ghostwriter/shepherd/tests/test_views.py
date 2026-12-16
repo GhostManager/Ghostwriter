@@ -48,7 +48,7 @@ from ghostwriter.factories import (
 )
 from ghostwriter.shepherd.forms import DomainForm
 from ghostwriter.shepherd.forms_server import TransientServerForm
-from ghostwriter.shepherd.models import Domain
+from ghostwriter.shepherd.models import Domain, History
 from ghostwriter.shepherd.resources import DomainResource
 
 logging.disable(logging.CRITICAL)
@@ -1687,6 +1687,23 @@ class DomainReleaseViewTests(TestCase):
         self.assertJSONEqual(force_str(response.content), data)
         self.assertNotEqual(self.domain.domain_status, self.available_status)
         self.assertEqual(self.checkout.end_date, self.end_date)
+
+    def test_overdue_checkout_appears_in_my_assets_until_released(self):
+        overdue_date = date.today() - timedelta(days=1)
+        History.objects.filter(pk=self.checkout.pk).update(end_date=overdue_date)
+        assets_url = reverse("shepherd:user_assets")
+
+        assets = self.client_auth.get(assets_url)
+        self.assertIn(self.checkout, assets.context["domains"])
+        self.assertContains(assets, f'release-asset-url="{self.uri}"')
+
+        self.assertEqual(self.client_auth.post(self.uri).status_code, 200)
+        self.domain.refresh_from_db()
+        self.checkout.refresh_from_db()
+        self.assertEqual(self.domain.domain_status, self.available_status)
+        self.assertEqual(self.checkout.end_date, overdue_date)
+        self.assertNotIn(self.checkout, self.client_auth.get(assets_url).context["domains"])
+        self.assertEqual(self.client_auth.post(self.uri).status_code, 409)
 
     def test_releasing_old_checkout_preserves_newer_checkout(self):
         self.assertEqual(self.client_auth.post(self.uri).status_code, 200)

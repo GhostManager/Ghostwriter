@@ -1495,7 +1495,8 @@ class GraphqlCheckoutDomain(HasuraCheckoutView):
                 "result": "success",
             }
             return JsonResponse(data, status=self.status)
-        except ValidationError:  # pragma: no cover
+        except ValidationError:
+            transaction.set_rollback(True)
             return JsonResponse(
                 utils.generate_hasura_error_payload(
                     "Could not create new checkout", "ValidationError"
