@@ -7,7 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [7.3.9] - 14 December 2026
+### Added
+
+* Added the `saveDomain` GraphQL mutation to create or rename domains
+  * It accepts Unicode and Punycode names and stores them in canonical lowercase ASCII, using Punycode for internationalized labels
+* Added the `domainByName` GraphQL query for exact lookups by Unicode or Punycode
+  * Equivalent spellings resolve to the same record under the caller's existing read permissions, including for scoped service tokens
+  * The query returns the canonical name
+
+### Changed
+
+* **Breaking GraphQL change.** Clients using the `user` or `manager` role must switch from `insert_domain` to `saveDomain` for domain creation
+  * Use `saveDomain` to rename domains as well, since generated updates no longer accept the `name` field for those roles
+
+## [7.3.9] - 16 December 2026
 
 ### Added
 
