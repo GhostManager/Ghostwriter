@@ -16,16 +16,25 @@ def main():
 
     command = [sys.executable, "/app/manage.py", "qcluster"]
     changes = watch(
-        "/app/manage.py", "/app/config", "/app/ghostwriter", watch_filter=PythonFilter(), stop_event=stopping
+        "/app/manage.py",
+        "/app/config",
+        "/app/ghostwriter",
+        watch_filter=PythonFilter(),
+        stop_event=stopping,
+        yield_on_timeout=True,
     )
     while not stopping.is_set():
         with subprocess.Popen(command) as worker:
             try:
-                if next(changes, None) is None:
-                    return
-                print("Python source changed. Restarting Django Q after queued work drains.", flush=True)
+                for changed_files in changes:
+                    if worker.poll() is not None:
+                        raise SystemExit(worker.returncode)
+                    if changed_files:
+                        print("Python source changed. Restarting Django Q after queued work drains.", flush=True)
+                        break
             finally:
-                worker.terminate()
+                if worker.poll() is None:
+                    worker.terminate()
 
 
 if __name__ == "__main__":
