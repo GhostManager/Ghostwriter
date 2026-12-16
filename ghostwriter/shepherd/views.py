@@ -595,7 +595,6 @@ def user_assets(request):
     domains = History.objects.filter(
         pk=Subquery(latest.values("pk")[:1]),
         domain__domain_status__domain_status="Unavailable",
-        end_date__gte=date.today(),
         operator=request.user,
     ).select_related("domain__health_status", "project", "client", "activity_type")
     # Fetch the server history for the current user
