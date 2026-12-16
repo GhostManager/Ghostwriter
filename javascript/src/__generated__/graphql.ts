@@ -776,6 +776,8 @@ export type Domain_Bool_Exp = {
   user?: User_Bool_Exp | null | undefined;
   virustotal_burned?: Boolean_Comparison_Exp | null | undefined;
   virustotal_recovery?: Boolean_Comparison_Exp | null | undefined;
+  virustotal_retry_after?: Date_Comparison_Exp | null | undefined;
+  virustotal_review_revision?: Bigint_Comparison_Exp | null | undefined;
   virustotal_tags?: Jsonb_Comparison_Exp | null | undefined;
   vtPermalink?: String_Comparison_Exp | null | undefined;
   whoisStatus?: WhoisStatus_Bool_Exp | null | undefined;
@@ -824,6 +826,10 @@ export type Domain_Select_Column =
   | 'virustotal_burned'
   /** column name */
   | 'virustotal_recovery'
+  /** column name */
+  | 'virustotal_retry_after'
+  /** column name */
+  | 'virustotal_review_revision'
   /** column name */
   | 'virustotal_tags'
   /** column name */
