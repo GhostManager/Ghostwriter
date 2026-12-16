@@ -245,6 +245,16 @@ class TemplateTagTests(TestCase):
             report_tags.get_file_content(deleted_evidence), "FILE NOT FOUND"
         )
 
+    def test_preview_rejects_text_from_another_report(self):
+        from django.template.loader import render_to_string
+
+        owner = EvidenceFactory(txt=True)
+        legacy = EvidenceFactory(report=self.report, document=owner.document.name)
+        self.assertEqual(report_tags.get_file_content(legacy), "FILE NOT FOUND")
+        preview = render_to_string("snippets/evidence_display.html", {"evidence": legacy})
+        self.assertIn("Evidence file unavailable", preview)
+        self.assertNotIn("lorem ipsum", preview)
+
     def test_file_content_xss_escaping(self):
         """Verify that HTML/JS in an evidence text file is escaped when rendered in the template."""
         from django.core.files.uploadedfile import SimpleUploadedFile
@@ -995,9 +1005,9 @@ class ReportCloneTests(TestCase):
         # Check the evidence file was copied to the new report's directory
         report_copy = self.Report.objects.latest("id")
         evidence_copy = evidence_files.latest("id")
-        assert os.path.exists(evidence_copy.document.path)
-        self.assertIn(
-            f"ghostwriter/media/evidence/{report_copy.pk}", evidence_copy.document.path
+        self.assertTrue(os.path.isfile(evidence_copy.document.path))
+        self.assertEqual(
+            os.path.dirname(evidence_copy.document.name), f"evidence/{report_copy.pk}"
         )
 
     def test_clone_with_missing_report_evidence_file(self):
@@ -4453,6 +4463,19 @@ class EvidenceDeleteViewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, "confirm_delete.html")
 
+    def test_deleting_legacy_evidence_reports_record_removal(self):
+        other_evidence = EvidenceFactory()
+        Evidence.objects.filter(pk=self.evidence.pk).update(document=other_evidence.document.path)
+
+        response = self.client_mgr.post(self.uri)
+
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(Evidence.objects.filter(pk=self.evidence.pk).exists())
+        self.assertIn(
+            "Successfully deleted the evidence entry.",
+            [str(message) for message in get_messages(response.wsgi_request)],
+        )
+
     def test_custom_context_exists(self):
         response = self.client_mgr.get(self.uri)
         self.assertIn("cancel_link", response.context)
@@ -6776,6 +6799,13 @@ class EvidenceDownloadTests(TestCase):
         # Verify security headers
         self.assertEqual(response.get("X-Content-Type-Options"), "nosniff")
         self.assertIn("Content-Security-Policy", response)
+
+    def test_download_rejects_legacy_path_owned_by_another_report(self):
+        Evidence.objects.filter(pk=self.evidence_file.pk).update(
+            document=self.deleted_evidence_file.document.name
+        )
+        response = self.client_mgr.get(self.uri)
+        self.assertEqual(response.status_code, 404)
 
     def test_view_requires_login_and_permissions(self):
         response = self.client.get(self.uri)

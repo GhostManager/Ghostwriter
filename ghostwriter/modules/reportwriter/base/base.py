@@ -124,7 +124,9 @@ class ExportBase:
         self.extra_fields_spec_cache[label] = specs
         return specs
 
-    def create_evidences_lookup(self, evidence_list, inherit_from: dict = None) -> dict:
+    def create_evidences_lookup(
+        self, evidence_list, inherit_from: dict = None, *, report_id=None
+    ) -> dict:
         """
         Creates a dict that should be set to the rich text context's `"_evidences"` field.
 
@@ -136,7 +138,7 @@ class ExportBase:
         out = inherit_from.copy() if inherit_from is not None else {}
         for evi in evidence_list:
             out[evi["friendly_name"]] = evi["id"]
-            self.evidences_by_id[evi["id"]] = evi
+            self.evidences_by_id[evi["id"]] = {**evi, "report_id": report_id}
         return out
 
     def create_lazy_template(

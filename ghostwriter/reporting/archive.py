@@ -1,5 +1,4 @@
 
-import os
 import zipfile
 import tempfile
 from shutil import copyfileobj
@@ -39,8 +38,8 @@ def archive_report(report: Report):
             zf.writestr("report.pptx", pptx_template.exporter(report).run().getvalue())
 
             for evi in evidences:
-                evi_file = evi.document
-                with zf.open("evidence/"+os.path.basename(evi_file.name), "w") as out_file:
+                path = evi.get_document_path()
+                with path.open("rb") as evi_file, zf.open("evidence/" + path.name, "w") as out_file:
                     copyfileobj(evi_file, out_file)
         arcfile.seek(0)
 

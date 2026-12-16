@@ -879,6 +879,27 @@ class HasuraMetadataCollabRoleTests(SimpleTestCase):
 class HasuraMetadataUserRoleTests(SimpleTestCase):
     """Validate user-role Hasura metadata for app-level RBAC contracts."""
 
+    def test_evidence_mutations_cannot_write_or_reassign_uploads(self):
+        table = load_yaml(HASURA_TABLE_DIR / "public_reporting_evidence.yaml")
+        self.assertFalse(table.get("insert_permissions"))
+        for role in ("user", "manager"):
+            with self.subTest(role=role):
+                update = get_role_permission(table, role, "update_permissions")["permission"]
+                self.assertNotIn("document", update["columns"])
+                self.assertNotIn("report_id", update["columns"])
+
+    def test_project_contact_reassignment_requires_destination_access(self):
+        table = load_yaml(HASURA_TABLE_DIR / "public_rolodex_projectcontact.yaml")
+        insert = get_role_permission(table, "user", "insert_permissions")["permission"]
+        update = get_role_permission(table, "user", "update_permissions")["permission"]
+        self.assertIn("project_id", update["columns"])
+        self.assertCountEqual(
+            insert["check"]["project"]["_or"],
+            user_project_access_filter("project")["project"]["_or"],
+        )
+        self.assertEqual(update["check"], insert["check"])
+        self.assertEqual(update["filter"], insert["check"])
+
     def test_local_finding_note_mutations_require_ownership_and_project_access(self):
         table = load_yaml(HASURA_TABLE_DIR / "public_reporting_localfindingnote.yaml")
         update_permission = get_role_permission(table, "user", "update_permissions")[

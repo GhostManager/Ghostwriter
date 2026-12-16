@@ -2,7 +2,6 @@
 
 # Standard Libraries
 import logging
-import os
 from collections import defaultdict
 
 # Django Imports
@@ -67,62 +66,37 @@ def get_file_type(file):
     ``file``
         Instance of :model:`reporting.Evidence`
     """
-    filetype = "unknown"
-    if isinstance(file, Evidence):
-        if os.path.isfile(file.document.path):
-            if (
-                file.document.name.lower().endswith(".txt")
-                or file.document.name.lower().endswith(".log")
-                or file.document.name.lower().endswith(".md")
-            ):
-                filetype = "text"
-                file_content = []
-                temp = file.document.read().splitlines()
-                for line in temp:
-                    try:
-                        file_content.append(line.decode("utf-8", errors="replace"))
-                    except UnicodeError:
-                        file_content.append(line)
-            elif (
-                file.document.name.lower().endswith(".jpg")
-                or file.document.name.lower().endswith(".png")
-                or file.document.name.lower().endswith(".jpeg")
-            ):
-                filetype = "image"
-        else:
-            filetype = "missing"
-
-    return filetype
+    if not isinstance(file, Evidence):
+        return "unknown"
+    try:
+        path = file.get_document_path()
+    except FileNotFoundError:
+        return "missing"
+    if not path.is_file():
+        return "missing"
+    if path.suffix.lower() in (".txt", ".log", ".md"):
+        return "text"
+    if path.suffix.lower() in (".jpg", ".png", ".jpeg"):
+        return "image"
+    return "unknown"
 
 
 @register.filter
 def get_file_content(file):
-    """
-    Return the content of a text file (*.txt, *.log, or *.md).
-
-    **Parameters**
-
-    ``file``
-        Instance of :model:`reporting.Evidence`
-    """
-    file_content = []
-    if isinstance(file, Evidence):
-        if os.path.isfile(file.document.path):
-            if (
-                file.document.name.lower().endswith(".txt")
-                or file.document.name.lower().endswith(".log")
-                or file.document.name.lower().endswith(".md")
-            ):
-                try:
-                    with open(file.document.path, "r", encoding="utf-8") as f:
-                        file_content = f.read()
-                        file_content.strip()
-                except UnicodeError:
-                    file_content = "UNABLE TO DECODE FILE"
-        else:
-            file_content = "FILE NOT FOUND"
-
-    return file_content
+    """Return the contents of a text evidence file for preview."""
+    if not isinstance(file, Evidence):
+        return []
+    try:
+        path = file.get_document_path()
+        if not path.is_file():
+            return "FILE NOT FOUND"
+        if path.suffix.lower() in (".txt", ".log", ".md"):
+            return path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return "FILE NOT FOUND"
+    except UnicodeError:
+        return "UNABLE TO DECODE FILE"
+    return []
 
 
 @register.filter

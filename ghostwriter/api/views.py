@@ -4,7 +4,6 @@
 import io
 import json
 import logging
-import os
 import uuid
 from asgiref.sync import async_to_sync
 from base64 import b64encode
@@ -1303,7 +1302,8 @@ class GraphqlDownloadEvidence(JwtRequiredMixin, HasuraActionView):
         download_url = f"{base_url}{evidence_path}"
 
         try:
-            if evidence.document.size > settings.GHOSTWRITER_MAX_FILE_SIZE:
+            path = evidence.get_document_path()
+            if path.stat().st_size > settings.GHOSTWRITER_MAX_FILE_SIZE:
                 return JsonResponse(
                     utils.generate_hasura_error_payload(
                         "File is too large to return inline; use the download URL instead",
@@ -1311,12 +1311,10 @@ class GraphqlDownloadEvidence(JwtRequiredMixin, HasuraActionView):
                     ),
                     status=HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
                 )
-            file_data = evidence.document.read()
+            file_data = path.read_bytes()
             encoded_data = b64encode(file_data).decode("utf-8")
         except FileNotFoundError:
-            logger.error(
-                "Evidence file not found during read: %s", evidence.document.path
-            )
+            logger.warning("Evidence file unavailable for evidence %s", evidence.id)
             return JsonResponse(
                 utils.generate_hasura_error_payload(
                     "Evidence file not found on server", "EvidenceFileNotFound"
@@ -2348,19 +2346,20 @@ class GraphqlEvidenceUpdateEvent(HasuraEventView):
             delete_old_evidence = True
 
         if delete_old_evidence:
-            path = os.path.join(settings.MEDIA_ROOT, self.old_data["document"])
-            if os.path.exists(path):
-                try:
-                    os.remove(path)
-                    logger.info(
-                        "Deleted old evidence file %s", self.old_data["document"]
-                    )
-                except Exception:  # pragma: no cover
-                    logger.exception(
-                        "Failed deleting old evidence file for %s event: %s",
-                        self.event["op"],
-                        self.old_data["document"],
-                    )
+            name = self.old_data["document"]
+            try:
+                path = Evidence.resolve_document_path(name, self.old_data["report_id"])
+            except FileNotFoundError:
+                if name:
+                    logger.warning("Skipping invalid file for evidence %s", self.old_data["id"])
+            else:
+                if path.is_file() and not Evidence.objects.filter(document=name).exists():
+                    storage = Evidence._meta.get_field("document").storage
+                    try:
+                        storage.delete(name)
+                        logger.info("Deleted old evidence file %s", name)
+                    except OSError:
+                        logger.exception("Failed deleting old file for evidence %s", self.old_data["id"])
 
         update_references = True
         if self.event["op"] == "UPDATE":
