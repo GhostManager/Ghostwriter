@@ -3065,6 +3065,38 @@ class GraphqlDomainByNameTests(TestCase):
 
 
 class GraphqlSaveDomainTests(TestCase):
+    def test_rejects_null_text_fields_on_create_and_update(self):
+        user = UserFactory(role="user")
+        _, token = generate_user_jwt(user)
+        existing = DomainFactory(name="existing.example")
+        model = type(existing)
+        uri = reverse("api:graphql_save_domain")
+        create_fields = {
+            "name": "new.example",
+            "creation": "2025-01-01",
+            "expiration": "2027-01-01",
+            "whoisStatusId": existing.whois_status_id,
+            "healthStatusId": existing.health_status_id,
+            "domainStatusId": existing.domain_status_id,
+        }
+        for domain_id in (None, existing.pk):
+            for field in ("registrar", "description", "burnedExplanation"):
+                with self.subTest(domain_id=domain_id, field=field):
+                    fields = create_fields if domain_id is None else {"name": "renamed.example"}
+                    response = self.client.post(
+                        uri,
+                        {"input": {"domain": {**fields, field: None}, "domainId": domain_id}},
+                        content_type="application/json",
+                        HTTP_HASURA_ACTION_SECRET=ACTION_SECRET,
+                        HTTP_AUTHORIZATION=f"Bearer {token}",
+                    )
+                    self.assertEqual(response.status_code, 400, response.content)
+                    self.assertEqual(response.json()["message"], f"{field} cannot be null.")
+
+        self.assertFalse(model.objects.filter(name="new.example").exists())
+        existing.refresh_from_db()
+        self.assertEqual(existing.name, "existing.example")
+
     def test_equivalent_domain_names_share_the_canonical_key(self):
         user = UserFactory(role="user")
         _, token = generate_user_jwt(user)

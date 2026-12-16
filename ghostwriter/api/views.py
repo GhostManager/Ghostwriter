@@ -1416,6 +1416,12 @@ class GraphqlSaveDomain(JwtRequiredMixin, HasuraActionView):
                 utils.generate_hasura_error_payload("Invalid domain fields", "InvalidRequestBody"), status=400
             )
 
+        for field in ("registrar", "description", "burnedExplanation"):
+            if field in values and values[field] is None:
+                return JsonResponse(
+                    utils.generate_hasura_error_payload(f"{field} cannot be null.", "InvalidDomain"), status=400
+                )
+
         try:
             with transaction.atomic():
                 domain = Domain() if domain_id is None else Domain.objects.select_for_update().get(pk=domain_id)
