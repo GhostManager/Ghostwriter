@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+* **Breaking GraphQL change.** Clients using the `user` or `manager` role must use `uploadEvidence` in place of `insert_evidence` and `insert_evidence_one`
+  * Evidence updates for these roles can no longer change `reportId` on evidence records
 * **Breaking GraphQL change.** Clients using the `user` or `manager` role must switch from `insert_domain` to `saveDomain` for domain creation (PR #1034)
   * Use `saveDomain` to rename domains as well, since generated updates no longer accept the `name` field for those roles
 * Domain status fields no longer allow `null` values as this was unintended
@@ -38,6 +40,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 * Users can no longer change the domain when editing a checkout through GraphQL
+
+### Security
+
+* Fixed a GraphQL permissions gap that allowed regular users to move project contacts to projects they could not access (Thanks to [@adam-palmer1](https://github.com/adam-palmer1) for reporting)
+* Removed the `insert_evidence` and `insert_evidence_one` GraphQL mutations for the `user` and `manager` roles to prevent clients from supplying arbitrary evidence file paths (Thanks to [@adam-palmer1](https://github.com/adam-palmer1) for reporting)
+  * File access and cleanup now validate that the path belongs to the evidence record’s report, including for existing records
 
 ## [7.3.9] - 16 December 2026
 
