@@ -2,7 +2,7 @@
 
 {% load bleach_tags humanize custom_tags extra_fields settings_tags shepherd_tags %}
 
-{% block pagetitle %}{{ domain.name }} Details{% endblock %}
+{% block pagetitle %}{{ domain.name|unicode_domain }} Details{% endblock %}
 
 
 {% block content %}
@@ -12,7 +12,7 @@
     <header class="detail-page-heading resource-detail-heading">
       <div class="detail-page-heading-main resource-detail-heading-main">
         <span class="detail-eyebrow">Domain</span>
-        <h2>{{ domain.name }}</h2>
+        <h2 data-bs-toggle="tooltip" title="{{ domain.name }}">{{ domain.name|unicode_domain }}</h2>
         <div class="detail-tag-list" aria-label="Domain status and tags">
           <span class="library-tag {% if domain.domain_status.domain_status == 'Available' %}library-tag-success{% else %}library-tag-danger{% endif %}">{{ domain.domain_status }}</span>
           <span class="library-tag {% if domain.health_status.health_status == 'Healthy' %}library-tag-success{% else %}library-tag-danger{% endif %}">{{ domain.health_status }}</span>

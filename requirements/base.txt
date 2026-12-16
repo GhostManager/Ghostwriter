@@ -42,6 +42,7 @@ python-docx @ git+https://github.com/GhostManager/python-docx.git@4542c1915895b3
 python-nmap==0.7.1
 python-pptx==1.0.2
 requests==2.34.2
+idna==3.22  # https://github.com/kjd/idna
 django-timezone-field==7.2.2
 pyjwt[crypto]==2.15.0
 psutil==7.2.2

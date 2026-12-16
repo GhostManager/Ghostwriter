@@ -6,7 +6,7 @@
       <div class="modal-header">
         <div>
           <span class="detail-preview-modal-eyebrow">Domain preview</span>
-          <h2 class="modal-title">{{ domain.name }}</h2>
+          <h2 class="modal-title" data-bs-toggle="tooltip" title="{{ domain.name }}">{{ domain.name|unicode_domain }}</h2>
         </div>
         <button type="button" class="btn-close detail-preview-modal-close" data-bs-dismiss="modal" aria-label="Close">
         </button>

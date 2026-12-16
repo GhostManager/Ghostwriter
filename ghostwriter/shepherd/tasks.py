@@ -10,6 +10,7 @@ from datetime import date, datetime, timedelta
 from math import ceil
 
 # Django Imports
+from django.core.exceptions import ValidationError
 from django.db.models import Q
 
 # 3rd Party Libraries
@@ -48,6 +49,8 @@ from ghostwriter.shepherd.models import (
     WhoisStatus,
 )
 
+from ghostwriter.shepherd.validators import validate_inventory_domain_name
+
 # Using __name__ resolves to ghostwriter.shepherd.tasks
 logger = logging.getLogger(__name__)
 
@@ -83,27 +86,51 @@ def namecheap_reset_dns(namecheap_config, domain):
 
     # Configure Namecheap API requests
     session = requests.Session()
-    reset_records_endpoint = "https://api.namecheap.com/xml.response?apiuser={}&apikey={}&username={}&Command=namecheap.domains.dns.setHosts&ClientIp={}&SLD={}&TLD={}"
-    reset_record_template = "&HostName1=@&RecordType1=URL&Address1=http://www.namecheap.com&TTL1=100"
+    endpoint = "https://api.namecheap.com/xml.response"
+    credentials = {
+        "ApiUser": namecheap_config.api_username,
+        "ApiKey": namecheap_config.api_key,
+        "UserName": namecheap_config.username,
+        "ClientIp": namecheap_config.client_ip,
+    }
 
     logger.info("Attempting to reset DNS on Namecheap for %s", domain.name)
     try:
-        # Split domain name for the API call
-        domain_split = domain.name.split(".")
-        sld = domain_split[0]
-        tld = domain_split[1]
+        name = validate_inventory_domain_name.canonicalize(domain.name)
+        lookup = session.get(
+            endpoint,
+            params={**credentials, "Command": "namecheap.domains.getInfo", "DomainName": name},
+            timeout=15,
+        )
+        if not lookup.ok:
+            return {"result": "no action", "error": "Namecheap domain lookup failed."}
 
-        # The Namecheap API call requires both usernames, a key, and a whitelisted IP
+        root = objectify.fromstring(lookup.content)
+        info = root.find("{*}CommandResponse/{*}DomainGetInfoResult")
+        if (
+            root.get("Status") != "OK"
+            or info is None
+            or info.get("Status", "").lower() != "ok"
+            or info.get("IsOwner", "").lower() != "true"
+            or validate_inventory_domain_name.canonicalize(info.get("DomainName", "")) != name
+        ):
+            return {"result": "no action", "error": "Namecheap did not confirm ownership of the exact domain."}
+
+        # Split only the confirmed registration, retaining suffixes such as co.uk.
+        sld, tld = name.split(".", 1)
         req = session.get(
-            reset_records_endpoint.format(
-                namecheap_config.api_username,
-                namecheap_config.api_key,
-                namecheap_config.username,
-                namecheap_config.client_ip,
-                sld,
-                tld,
-            )
-            + reset_record_template
+            endpoint,
+            params={
+                **credentials,
+                "Command": "namecheap.domains.dns.setHosts",
+                "SLD": sld,
+                "TLD": tld,
+                "HostName1": "@",
+                "RecordType1": "URL",
+                "Address1": "http://www.namecheap.com",
+                "TTL1": 100,
+            },
+            timeout=15,
         )
         # Check if request returned a 200 OK
         if req.ok:
@@ -145,6 +172,9 @@ def namecheap_reset_dns(namecheap_config, domain):
             results["error"] = 'Namecheap did not return a 200 response.\nL.. API request returned status "{}"'.format(
                 req.status_code
             )
+    except requests.RequestException:
+        logger.error("Namecheap API request failed for %s", domain.name)
+        return {"result": "no action", "error": "Namecheap API request failed."}
     except Exception as error:
         logger.error("Namecheap API request failed with error: %s", error)
         results["result"] = "no action"
@@ -762,6 +792,21 @@ def fetch_namecheap_domains():
         # Increment page counter
         i += 1
 
+    # Validate the entire inventory before using absence as evidence of expiration.
+    canonical_domains = {}
+    for domain in domains_list:
+        raw_name = domain.get("Name")
+        try:
+            name = validate_inventory_domain_name.canonicalize(raw_name)
+        except ValidationError:
+            domain_changes["errors"]["namecheap"] = f"Invalid domain name in Namecheap inventory: {raw_name!r}"
+            return domain_changes
+        entry = {**domain, "Name": name}
+        if name in canonical_domains and canonical_domains[name] != entry:
+            domain_changes["errors"]["namecheap"] = f"Conflicting Namecheap inventory entries for {name}"
+            return domain_changes
+        canonical_domains[name] = entry
+
     # No domains are returned if the provided account doesn't have any domains
     if domains_list:
         # Get the current list of Namecheap domains in the library
@@ -772,7 +817,7 @@ def fetch_namecheap_domains():
         health_burned_status = HealthStatus.objects.get(health_status="Burned")
         for domain in domain_queryset:
             # Check if a domain in the library is _not_ in the Namecheap response
-            if not any(d["Name"] == domain.name for d in domains_list):
+            if domain.name not in canonical_domains:
                 logger.info("Domain %s is not in the Namecheap data", domain.name)
                 # Domains not found in Namecheap have expired and fallen off the account
                 if not domain.expired:
@@ -821,7 +866,7 @@ def fetch_namecheap_domains():
                     domain.save()
 
         # Now, loop over every domain returned by Namecheap
-        for domain in domains_list:
+        for domain in canonical_domains.values():
             logger.info("Domain %s is now being processed", domain["Name"])
 
             # Prepare domain attributes for Domain model

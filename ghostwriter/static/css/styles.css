@@ -351,8 +351,26 @@ h6 {
   font-size: 14px;
 }
 
-.copy-link {
+button.copy-link {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+
+button.copy-link:not(:focus-visible) {
+  box-shadow: none;
+}
+
+button.copy-link:not(:disabled) {
   cursor: copy;
+}
+
+button.copy-link:hover::before {
+  text-shadow: 0 0 6px currentColor;
 }
 
 /* ---------------------------------------------------

@@ -71,6 +71,7 @@ from ghostwriter.shepherd.models import (
     TransientServer,
 )
 from ghostwriter.shepherd.resources import DomainResource, StaticServerResource
+from ghostwriter.shepherd.validators import unicode_domain_name
 
 # Using __name__ resolves to ghostwriter.shepherd.views
 logger = logging.getLogger(__name__)
@@ -841,7 +842,6 @@ class DomainListView(RoleBasedAccessControlMixin, ListView):
         self.autocomplete = []
 
     def get_queryset(self):
-        search_term = ""
         # Select the current checkout before applying project-view permissions so an
         # older accessible project cannot supply a stale checkout date.
         latest_checkout = History.objects.filter(domain=OuterRef("pk")).order_by("-pk")
@@ -869,7 +869,7 @@ class DomainListView(RoleBasedAccessControlMixin, ListView):
 
         # Build autocomplete list
         for domain in domains:
-            self.autocomplete.append(domain.name)
+            self.autocomplete.append(unicode_domain_name(domain.name))
             if domain.categorization:
                 try:
                     for _, value in domain.categorization.items():
@@ -881,18 +881,12 @@ class DomainListView(RoleBasedAccessControlMixin, ListView):
                 except Exception as e:
                     logger.error("Failed to parse categorization autocomplete entries for %s: %s", domain.name, e)
 
-        if "domain" in self.request.GET:
-            search_term = self.request.GET.get("domain").strip()
-            if search_term is None or search_term == "":
-                search_term = ""
+        search_term = self.request.GET.get("domain", "").strip()
         if search_term:
             messages.success(
                 self.request,
                 "Showing search results for: {}".format(search_term),
                 extra_tags="alert-success",
-            )
-            return domains.filter(Q(name__icontains=search_term) | Q(categorization__icontains=search_term)).order_by(
-                "name"
             )
         return domains
 
@@ -1118,7 +1112,7 @@ class HistoryCreate(RoleBasedAccessControlMixin, CreateView):
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
-        ctx["domain_name"] = self.domain.name.upper()
+        ctx["domain_name"] = self.domain.name
         ctx["domain"] = self.domain
         ctx["cancel_link"] = reverse("shepherd:domain_detail", kwargs={"pk": self.domain.pk})
         return ctx
@@ -1171,7 +1165,7 @@ class HistoryUpdate(RoleBasedAccessControlMixin, UpdateView):
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
-        ctx["domain_name"] = self.object.domain.name.upper()
+        ctx["domain_name"] = self.object.domain.name
         ctx["domain"] = self.get_object()
         ctx["cancel_link"] = "{}#history".format(
             reverse("shepherd:domain_detail", kwargs={"pk": self.object.domain.id})
@@ -1925,7 +1919,7 @@ class DomainNoteCreate(RoleBasedAccessControlMixin, CreateView):
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
-        ctx["note_object"] = self.domain.name.upper()
+        ctx["note_object"] = unicode_domain_name(self.domain.name)
         ctx["cancel_link"] = "{}#notes".format(reverse("shepherd:domain_detail", kwargs={"pk": self.domain.id}))
         return ctx
 
@@ -1969,7 +1963,7 @@ class DomainNoteUpdate(RoleBasedAccessControlMixin, UpdateView):
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
-        ctx["note_object"] = self.object.domain.name.upper()
+        ctx["note_object"] = unicode_domain_name(self.object.domain.name)
         ctx["cancel_link"] = "{}#notes".format(reverse("shepherd:domain_detail", kwargs={"pk": self.object.domain.id}))
         return ctx
 

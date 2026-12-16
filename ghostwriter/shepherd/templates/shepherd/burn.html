@@ -1,4 +1,6 @@
 {% extends "base_generic.html" %}
+
+{% load shepherd_tags %}
 {% load crispy_forms_tags %}
 
 {% block pagetitle %}Burn Domain{% endblock %}
@@ -6,7 +8,7 @@
 {% block content %}
     <header class="resource-form-page-heading mb-4">
         <span class="detail-eyebrow">Domain Health</span>
-        <h1>Mark {{ domain_name }} as burned</h1>
+        <h1>Mark <span data-bs-toggle="tooltip" title="{{ domain_name }}">{{ domain_name|unicode_domain }}</span> as burned</h1>
         <p>Explain the signal or event that makes this domain unsafe for future operations.</p>
     </header>
 

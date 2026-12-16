@@ -18,6 +18,7 @@ from taggit.managers import TaggableManager
 
 # Ghostwriter Libraries
 from ghostwriter.shepherd.validators import (
+    CANONICAL_DOMAIN_PATTERN,
     validate_inventory_domain_name,
     validate_inventory_server_name,
 )
@@ -244,6 +245,12 @@ class Domain(models.Model):
         ordering = ["health_status", "name", "expiration"]
         verbose_name = "Domain"
         verbose_name_plural = "Domains"
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(name__regex=CANONICAL_DOMAIN_PATTERN),
+                name="shepherd_domain_canonical_name",
+            ),
+        ]
 
     def natural_key(self):  # pragma: no cover
         return self.name
@@ -252,7 +259,11 @@ class Domain(models.Model):
         return reverse("shepherd:domain_detail", args=[str(self.id)])
 
     def clean(self, *args, **kwargs):
-        self.name = self.name.lower().replace(" ", "")
+        if self.name:
+            try:
+                self.name = validate_inventory_domain_name.canonicalize(self.name.replace(" ", ""))
+            except ValidationError as error:
+                raise ValidationError({"name": error}) from error
         super().clean(*args, **kwargs)
 
     def get_domain_age(self):

@@ -385,11 +385,9 @@ class DomainListViewTests(TestCase):
         self.assertIn("autocomplete", response.context)
 
     def test_autocomplete_serializes_user_controlled_values_as_json(self):
-        name_payload = "'+(function(){window.domainNameXss=true})()+'</script>"
         category_payload = "'+(function(){window.domainCategoryXss=true})()+'</script>"
         domain = DomainFactory._meta.model.objects.first()
         DomainFactory._meta.model.objects.filter(pk=domain.pk).update(
-            name=name_payload,
             categorization={"source": category_payload},
         )
 
@@ -403,7 +401,7 @@ class DomainListViewTests(TestCase):
 
         self.assertIsNotNone(match)
         autocomplete = json.loads(match.group(1))
-        self.assertIn(name_payload, autocomplete)
+        self.assertIn(domain.name, autocomplete)
         self.assertIn(category_payload.lower(), autocomplete)
         self.assertNotIn("</script>", match.group(1))
         self.assertIn(r"\u003C/script\u003E", match.group(1))
@@ -445,6 +443,24 @@ class DomainListViewTests(TestCase):
         response = self.client_auth.get(f"{self.uri}?domain=mal")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(response.context["filter"].qs), 1)
+
+    def test_domain_search_matches_partial_unicode_and_punycode(self):
+        available = DomainStatusFactory._meta.model.objects.get(domain_status="Available")
+        domain = DomainFactory(name="xn--bcher-kva.example", domain_status=available)
+
+        for term in ("büche", "BÜCHE", "bu\u0308che", "xn--bcher"):
+            with self.subTest(term=term):
+                response = self.client_auth.get(self.uri, {"domain": term})
+
+                self.assertEqual(list(response.context["filter"].qs.values_list("pk", flat=True)), [domain.pk])
+                self.assertContains(
+                    response,
+                    '<span data-bs-toggle="tooltip" title="xn--bcher-kva.example">bücher.example</span>',
+                    html=True,
+                )
+                suggestions = response.context["autocomplete"]
+                self.assertEqual(suggestions.count("bücher.example"), 1)
+                self.assertNotIn("xn--bcher-kva.example", suggestions)
 
     def test_view_handles_list_category_values(self):
         DomainStatus = DomainStatusFactory._meta.model
@@ -615,6 +631,18 @@ class DomainListViewTests(TestCase):
 
 class DomainDetailViewTests(TestCase):
     """Collection of tests for :view:`shepherd.DomainDetailView`."""
+
+    def test_domain_heading_displays_unicode(self):
+        domain = DomainFactory(name="xn--bcher-kva.example")
+        response = self.client_auth.get(domain.get_absolute_url())
+
+        self.assertContains(
+            response,
+            '<h2 data-bs-toggle="tooltip" title="xn--bcher-kva.example">bücher.example</h2>',
+            html=True,
+        )
+        domain.refresh_from_db()
+        self.assertEqual(domain.name, "xn--bcher-kva.example")
 
     @classmethod
     def setUpTestData(cls):
@@ -834,6 +862,15 @@ class DomainDeleteViewTests(TestCase):
 class BurnViewTests(TestCase):
     """Collection of tests for :view:`shepherd.burn`."""
 
+    def test_burn_heading_displays_unicode_with_canonical_hover_text(self):
+        domain = DomainFactory(name="xn--bcher-kva.example")
+        response = self.client_auth.get(reverse("shepherd:burn", kwargs={"pk": domain.pk}))
+        self.assertContains(
+            response,
+            '<h1>Mark <span data-bs-toggle="tooltip" title="xn--bcher-kva.example">bücher.example</span> as burned</h1>',
+            html=True,
+        )
+
     @classmethod
     def setUpTestData(cls):
         cls.user = UserFactory(password=PASSWORD)
@@ -908,6 +945,15 @@ class DomainExportViewTests(TestCase):
 class HistoryCreateViewTests(TestCase):
     """Collection of tests for :view:`shepherd.HistoryCreate`."""
 
+    def test_checkout_heading_displays_unicode_with_canonical_hover_text(self):
+        domain = DomainFactory(name="xn--bcher-kva.example")
+        response = self.client_mgr.get(reverse("shepherd:history_create", kwargs={"pk": domain.pk}))
+        self.assertContains(
+            response,
+            '<h1>Check out <span data-bs-toggle="tooltip" title="xn--bcher-kva.example">bücher.example</span></h1>',
+            html=True,
+        )
+
     @classmethod
     def setUpTestData(cls):
         cls.user = UserFactory(password=PASSWORD)
@@ -955,7 +1001,7 @@ class HistoryCreateViewTests(TestCase):
             reverse("shepherd:domain_detail", kwargs={"pk": self.domain.id}),
         )
         self.assertEqual(response.context["domain"], self.domain)
-        self.assertEqual(response.context["domain_name"], self.domain.name.upper())
+        self.assertEqual(response.context["domain_name"], self.domain.name)
 
 
 class HistoryUpdateViewTests(TestCase):
@@ -1003,7 +1049,7 @@ class HistoryUpdateViewTests(TestCase):
             response.context["cancel_link"],
             "{}#history".format(reverse("shepherd:domain_detail", kwargs={"pk": self.entry.domain.pk})),
         )
-        self.assertEqual(response.context["domain_name"], self.entry.domain.name.upper())
+        self.assertEqual(response.context["domain_name"], self.entry.domain.name)
 
     def test_operator_preserved_after_update(self):
         """Test that the operator field is preserved (not set to null) after an update."""
@@ -2311,6 +2357,13 @@ class LoadProjectViewTests(TestCase):
 
 class DomainNoteUpdateTests(TestCase):
     """Collection of tests for :view:`shepherd.DomainNoteUpdate`."""
+
+    def test_create_and_edit_note_display_unicode_domain(self):
+        note = DomainNoteFactory(operator=self.user, domain__name="xn--bcher-kva.example")
+        for route, pk in (("domain_note_add", note.domain_id), ("domain_note_edit", note.pk)):
+            with self.subTest(route=route):
+                response = self.client_auth.get(reverse(f"shepherd:{route}", kwargs={"pk": pk}))
+                self.assertContains(response, "Add operator context for bücher.example.")
 
     @classmethod
     def setUpTestData(cls):

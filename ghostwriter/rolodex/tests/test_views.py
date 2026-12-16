@@ -1605,6 +1605,16 @@ class ProjectDetailViewTests(TestCase):
         response = self.client_mgr.get(self.uri)
         self.assertEqual(response.status_code, 200)
 
+    def test_project_domain_copy_is_a_button_with_the_unicode_name(self):
+        HistoryFactory(client=self.project.client, project=self.project, domain__name="xn--bcher-kva.example")
+        response = self.client_mgr.get(self.uri)
+        soup = BeautifulSoup(response.content, "html.parser")
+        button = soup.select_one("#domainTable button.copy-link")
+        self.assertIsNotNone(button)
+        self.assertEqual(button.get_text(strip=True), "bücher.example")
+        self.assertEqual(button["title"], "Copy bücher.example (xn--bcher-kva.example)")
+        self.assertEqual(button["onclick"], "copyToClipboard(this)")
+
     def test_project_collection_tabs_show_item_counts(self):
         for _ in range(2):
             ProjectScopeFactory(project=self.project)

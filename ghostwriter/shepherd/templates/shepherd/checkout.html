@@ -1,4 +1,6 @@
 {% extends "base_generic.html" %}
+
+{% load shepherd_tags %}
 {% load crispy_forms_tags %}
 
 {% block pagetitle %}Domain Check-out{% endblock %}
@@ -7,7 +9,7 @@
 {% block content %}
   <header class="resource-form-page-heading mb-4">
     <span class="detail-eyebrow">Domain Assignment</span>
-    <h1>{% if object.pk %}Edit checkout{% else %}Check out {{ domain_name }}{% endif %}</h1>
+    <h1>{% if object.pk %}Edit checkout{% else %}Check out <span data-bs-toggle="tooltip" title="{{ domain_name }}">{{ domain_name|unicode_domain }}</span>{% endif %}</h1>
     <p>Connect this domain to an engagement, activity, and working window.</p>
   </header>
 

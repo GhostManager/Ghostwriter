@@ -256,6 +256,41 @@ class DomainFormTests(TestCase):
         form = self.form_data(**domain_dict)
         self.assertTrue(form.is_valid())
 
+    def test_accepts_internationalized_domain_name(self):
+        domain = DomainFactory()
+        domain_dict = domain.__dict__.copy()
+        domain_dict["name"] = "bücher.example"
+
+        form = self.form_data(**domain_dict)
+
+        self.assertTrue(form.is_valid(), form.errors)
+
+    def test_rejects_idna_equivalent_of_existing_domain(self):
+        domain = DomainFactory(name="xn--bcher-kva.example")
+        data = {**domain.__dict__, "name": "bücher.example."}
+
+        form = self.form_data(**data)
+
+        self.assertEqual(form.errors["name"].as_data()[0].code, "unique")
+
+    def test_allows_idna_equivalent_when_editing_same_domain(self):
+        domain = DomainFactory(name="bücher.example")
+        domain.refresh_from_db()
+        self.assertEqual(domain.name, "xn--bcher-kva.example")
+        form = self.form_data(**{**domain.__dict__, "name": "bücher.example"})
+        form.instance = domain
+
+        self.assertTrue(form.is_valid(), form.errors)
+
+    def test_rejects_invalid_idn_characters(self):
+        domain = DomainFactory()
+        domain_dict = domain.__dict__.copy()
+        domain_dict["name"] = "☕.example"
+
+        form = self.form_data(**domain_dict)
+
+        self.assertEqual(form.errors["name"].as_data()[0].code, "invalid_domain_name")
+
     def test_rejects_script_delimiters_in_domain_name(self):
         domain = DomainFactory()
         domain_dict = domain.__dict__.copy()
@@ -298,6 +333,11 @@ class DomainFormTests(TestCase):
 
 class DomainLinkFormTests(TestCase):
     """Collection of tests for :form:`shepherd.DomainLinkForm`."""
+
+    def test_domain_selector_displays_unicode_and_submits_checkout_id(self):
+        checkout = HistoryFactory(project=self.project, domain__name="xn--bcher-kva.example")
+        field = DomainLinkForm(project=self.project)["domain"]
+        self.assertInHTML(f'<option value="{checkout.pk}">bücher.example ({checkout.activity_type})</option>', str(field))
 
     @classmethod
     def setUpTestData(cls):

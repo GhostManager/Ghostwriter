@@ -1,21 +1,135 @@
 """Tests for Shepherd background tasks."""
 
 # Standard Libraries
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 # Django Imports
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
 
 # Ghostwriter Libraries
 from ghostwriter.factories import (
     DomainFactory,
     DomainStatusFactory,
     HealthStatusFactory,
+    HistoryFactory,
+    NamecheapConfigurationFactory,
     SlackConfigurationFactory,
     VirusTotalConfigurationFactory,
+    WhoisStatusFactory,
 )
 from ghostwriter.modules.review import DomainReview, VirusTotalRequestError
-from ghostwriter.shepherd.tasks import check_domains
+from ghostwriter.shepherd.tasks import check_domains, fetch_namecheap_domains, namecheap_reset_dns
+
+
+class NamecheapSyncTests(TestCase):
+    @patch("ghostwriter.shepherd.tasks.requests.Session")
+    def test_equivalent_inventory_names_update_existing_domain(self, mock_session):
+        NamecheapConfigurationFactory()
+        status = DomainStatusFactory(domain_status="Available")
+        DomainStatusFactory(domain_status="Expired")
+        DomainStatusFactory(domain_status="Burned")
+        HealthStatusFactory(health_status="Burned")
+        whois = WhoisStatusFactory(whois_status="Enabled")
+        domain = DomainFactory(
+            name="xn--bcher-kva.example", registrar="Namecheap", domain_status=status, whois_status=whois
+        )
+        checkout = HistoryFactory(domain=domain)
+
+        for spelling in ("bücher.example", "XN--BCHER-KVA.EXAMPLE.", "xn--bcher-kva.example"):
+            with self.subTest(spelling=spelling):
+                mock_session.return_value.get.return_value = Mock(
+                    ok=True,
+                    content=f"""
+                        <ApiResponse Status="OK"><CommandResponse><Paging>
+                          <TotalItems>1</TotalItems><PageSize>100</PageSize>
+                        </Paging><DomainGetListResult>
+                          <Domain Name="{spelling}" IsExpired="false" WhoisGuard="Enabled"
+                                  IsLocked="false" AutoRenew="true" Created="01/01/2025" Expires="01/01/2030"/>
+                        </DomainGetListResult></CommandResponse></ApiResponse>
+                    """.encode(),
+                )
+                result = fetch_namecheap_domains()
+                self.assertEqual(result["errors"], {})
+                self.assertEqual(result["updates"][domain.pk]["change"], "updated")
+                domain.refresh_from_db()
+                checkout.refresh_from_db()
+                self.assertFalse(domain.expired)
+                self.assertTrue(domain.auto_renew)
+                self.assertEqual(domain.domain_status_id, status.pk)
+                self.assertEqual(checkout.domain_id, domain.pk)
+                self.assertEqual(type(domain).objects.count(), 1)
+                self.assertFalse(domain.domainnote_set.exists())
+
+
+class NamecheapResetDNSTests(SimpleTestCase):
+    config = SimpleNamespace(api_username="api-user", api_key="test-key", username="user", client_ip="192.0.2.1")
+
+    @staticmethod
+    def domain_lookup(name, *, owner="true"):
+        return Mock(
+            ok=True,
+            content=(
+                '<ApiResponse xmlns="http://api.namecheap.com/xml.response" Status="OK">'
+                '<CommandResponse>'
+                f'<DomainGetInfoResult Status="Ok" DomainName="{name}" IsOwner="{owner}"/>'
+                '</CommandResponse></ApiResponse>'
+            ).encode(),
+        )
+
+    @patch("ghostwriter.shepherd.tasks.requests.Session")
+    def test_sends_registered_domain_labels(self, mock_session):
+        request = mock_session.return_value.get
+        reset_response = Mock(
+            ok=True,
+            content=(
+                b'<ApiResponse Status="OK"><CommandResponse>'
+                b'<DomainDNSSetHostsResult IsSuccess="true"/>'
+                b'</CommandResponse></ApiResponse>'
+            ),
+        )
+
+        for name, registered, label, suffix in (
+            ("example.co.uk", "example.co.uk", "example", "co.uk"),
+            ("xn--bcher-kva.example", "xn--bcher-kva.example", "xn--bcher-kva", "example"),
+            ("xn--bcher-kva.co.uk", "BÜCHER.CO.UK.", "xn--bcher-kva", "co.uk"),
+        ):
+            with self.subTest(name=name):
+                request.reset_mock()
+                request.side_effect = [self.domain_lookup(registered), reset_response]
+                result = namecheap_reset_dns(self.config, SimpleNamespace(name=name))
+
+                self.assertEqual(result, {"result": "reset", "error": ""})
+                self.assertEqual(request.call_count, 2)
+                lookup, reset = (call.kwargs["params"] for call in request.call_args_list)
+                self.assertEqual(lookup["Command"], "namecheap.domains.getInfo")
+                self.assertEqual(lookup["DomainName"], name)
+                self.assertNotIn("HostName", lookup)
+                self.assertEqual(reset["Command"], "namecheap.domains.dns.setHosts")
+                self.assertEqual(reset["SLD"], label)
+                self.assertEqual(reset["TLD"], suffix)
+
+    @patch("ghostwriter.shepherd.tasks.requests.Session")
+    def test_does_not_reset_without_an_exact_owned_registration(self, mock_session):
+        request = mock_session.return_value.get
+        for name, lookup_response in (
+            ("www.example.co.uk", self.domain_lookup("example.co.uk")),
+            ("mail.xn--bcher-kva.co.uk", self.domain_lookup("bücher.co.uk")),
+            ("example.co.uk", self.domain_lookup("www.example.co.uk")),
+            ("example.co.uk", self.domain_lookup("example.co.uk", owner="false")),
+            ("example.co.uk", Mock(ok=True, content=b'<ApiResponse Status="ERROR"/>')),
+            ("example.co.uk", Mock(ok=False)),
+        ):
+            with self.subTest(name=name):
+                request.reset_mock()
+                request.return_value = lookup_response
+
+                result = namecheap_reset_dns(self.config, SimpleNamespace(name=name))
+
+                self.assertEqual(result["result"], "no action")
+                request.assert_called_once()
+                self.assertEqual(request.call_args.kwargs["params"]["Command"], "namecheap.domains.getInfo")
+                self.assertEqual(request.call_args.kwargs["params"]["DomainName"], name)
 
 
 class DomainHealthTaskTests(TestCase):

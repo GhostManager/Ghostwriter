@@ -1,5 +1,7 @@
 {% extends "base_generic.html" %}
 
+{% load shepherd_tags %}
+
 {% load determine_primary bleach_tags custom_tags extra_fields report_tags settings_tags static json_enc %}
 
 {% block pagetitle %}{{ project.client }} {{ project.project_type }} Details{% endblock %}
@@ -828,11 +830,12 @@
             {% for domain in project.history_set.all %}
               <tr>
                 <td nowrap class="text-start align-middle">
-                                    <span id="domain_{{ domain.domain.id }}" data-bs-toggle="tooltip" data-bs-placement="top"
-                                          title="Copy {{ domain.domain.name }}"
-                                          onclick="copyToClipboard('#domain_{{ domain.domain.id }}')" class="copy-link">
-                                        {{ domain.domain.name }}
-                                    </span>
+                                    <button type="button" data-bs-toggle="tooltip" data-bs-placement="top"
+                                          title="Copy {{ domain.domain.name|unicode_domain }}{% if domain.domain.name != domain.domain.name|unicode_domain %} ({{ domain.domain.name }}){% endif %}"
+                                          aria-label="Copy {{ domain.domain.name|unicode_domain }}"
+                                          onclick="copyToClipboard(this)" class="copy-link">
+                                        {{ domain.domain.name|unicode_domain }}
+                                    </button>
                 </td>
                 <td class="align-middle text-start">{{ domain.activity_type }}</td>
                 <td class="align-middle text-start" data-text="{{ domain.start_date|date:"Y-m-d" }}">{{ domain.start_date|date:"DATE_FORMAT" }} – <br/>{{ domain.end_date|date:"DATE_FORMAT" }}
@@ -853,12 +856,12 @@
                   <div class="table-row-actions">
                     <button type="button" class="table-row-action"
                       title="View additional information"
-                      aria-label="View additional information for {{ domain.domain.name }}"
+                      aria-label="View additional information for {{ domain.domain.name|unicode_domain }}"
                       data-bs-toggle="modal"
                       data-bs-target="#domain_checkout_detail_{{ domain.id }}"><i class="fas fa-eye" aria-hidden="true"></i></button>
                     <a class="table-row-action"
                        title="View the domain in a new tab"
-                       aria-label="View {{ domain.domain.name }} in a new tab"
+                       aria-label="View {{ domain.domain.name|unicode_domain }} in a new tab"
                        href="{% url 'shepherd:domain_detail' domain.domain.id %}"><i class="fas fa-external-link-alt" aria-hidden="true"></i></a>
                     <a class="table-row-action"
                        title="Edit this domain checkout"
@@ -932,19 +935,19 @@
               {% get_primary_address server.server as primary_address %}
               <tr>
                 <td nowrap class="text-start align-middle text-start">
-                                    <span id="server_{{ server.server.id }}" data-bs-toggle="tooltip" data-bs-placement="top"
+                                    <button type="button" data-bs-toggle="tooltip" data-bs-placement="top"
                                           title="Copy {{ primary_address }}"
-                                          onclick="copyToClipboard('#server_{{ server.server.id }}')" class="copy-link">
+                                          onclick="copyToClipboard(this)" class="copy-link">
                                         {{ primary_address }}
-                                    </span>
+                                    </button>
                 </td>
                 <td nowrap class="text-start align-middle text-start">
                   {% if server.server.auxserveraddress_set %}
                     {% for addy in server.server.auxserveraddress_set.all %}
-                      <div id="address_{{ addy.id }}" data-bs-toggle="tooltip" data-bs-placement="top" title="Copy {{ addy }}"
-                           onclick="copyToClipboard('#address_{{ addy.id }}')" class="copy-link">
+                      <button type="button" data-bs-toggle="tooltip" data-bs-placement="top" title="Copy {{ addy }}"
+                           onclick="copyToClipboard(this)" class="copy-link d-block">
                         {{ addy }}
-                      </div>
+                      </button>
                     {% endfor %}
                   {% else %}
                     <span class="missing-value">Not provided</span>
@@ -991,11 +994,11 @@
             {% for server in project.transientserver_set.all %}
               <tr>
                 <td nowrap class="text-start align-middle">
-                                    <span id="vps_{{ server.id }}" data-bs-toggle="tooltip" data-bs-placement="top"
+                                    <button type="button" data-bs-toggle="tooltip" data-bs-placement="top"
                                           title="Copy {{ server.ip_address }}"
-                                          onclick="copyToClipboard('#vps_{{ server.id }}')" class="copy-link">
+                                          onclick="copyToClipboard(this)" class="copy-link">
                                         {{ server.ip_address }}
-                                    </span>
+                                    </button>
                 </td>
                 <td class="align-middle text-start"> {{ server.aux_address|join:"<br />" }} </td>
                 <td id="delete-target-content-server-{{ server.id }}" class="align-middle text-start">{{ server.name }}</td>
@@ -1065,7 +1068,7 @@
               {% for connection in project.domainserverconnection_set.all %}
                 <tr>
                   <td id="delete-target-content-connection-{{ connection.id }}"
-                      class="align-middle text-start">{{ connection.subdomain }}.{{ connection.domain.domain.name }}</td>
+                      class="align-middle text-start" data-bs-toggle="tooltip" title="{{ connection.subdomain }}.{{ connection.domain.domain.name }}">{{ connection.subdomain }}.{{ connection.domain.domain.name|unicode_domain }}</td>
                   {% if connection.static_server %}
                     <td class="align-middle text-start">{{ connection.static_server.server.ip_address }}</td>
                     <td class="align-middle text-start">{{ connection.static_server.server.name }}</td>

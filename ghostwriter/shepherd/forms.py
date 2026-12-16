@@ -29,6 +29,7 @@ from ghostwriter.shepherd.models import (
     ServerHistory,
     TransientServer,
 )
+from ghostwriter.shepherd.validators import unicode_domain_name, validate_inventory_domain_name
 
 
 class CheckoutForm(forms.ModelForm):
@@ -297,12 +298,8 @@ class DomainForm(forms.ModelForm):
         )
 
     def clean_name(self):
-        name = self.cleaned_data["name"]
-        try:
-            domain = Domain.objects.get(name=name.lower())
-        except Domain.DoesNotExist:
-            return name
-        if domain.pk != self.instance.pk:
+        name = validate_inventory_domain_name.canonicalize(self.cleaned_data["name"])
+        if Domain.objects.filter(name=name).exclude(pk=self.instance.pk).exists():
             raise ValidationError(
                 _("Domain names must be unique and this one already exists in the library."),
                 code="unique",
@@ -345,7 +342,7 @@ class DomainLinkForm(forms.ModelForm):
         for field in self.fields:
             self.fields[field].widget.attrs["autocomplete"] = "off"
         self.fields["domain"].empty_label = "-- Select a Domain [Required] --"
-        self.fields["domain"].label_from_instance = lambda obj: f"{obj.domain.name} ({obj.activity_type})"
+        self.fields["domain"].label_from_instance = lambda obj: f"{unicode_domain_name(obj.domain.name)} ({obj.activity_type})"
 
         self.fields["static_server"].empty_label = "-- Select Static Server --"
         self.fields[
