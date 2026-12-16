@@ -18,6 +18,7 @@ from taggit.managers import TaggableManager
 
 # Ghostwriter Libraries
 from ghostwriter.shepherd.validators import (
+    CANONICAL_DOMAIN_PATTERN,
     validate_inventory_domain_name,
     validate_inventory_server_name,
 )
@@ -249,21 +250,18 @@ class Domain(models.Model):
     whois_status = models.ForeignKey(
         "WhoisStatus",
         on_delete=models.PROTECT,
-        null=True,
         default=1,
         help_text="The domain's WHOIS privacy status - you want this to be Enabled with your registrar",
     )
     health_status = models.ForeignKey(
         "HealthStatus",
         on_delete=models.PROTECT,
-        null=True,
         default=1,
         help_text="The domain's current health status - set to Healthy if you are not sure and assumed the domain is ready to be used",
     )
     domain_status = models.ForeignKey(
         "DomainStatus",
         on_delete=models.PROTECT,
-        null=True,
         default=1,
         help_text="The domain's current status - set to Available in most cases, or set to Reserved if it should not be used yet",
     )
@@ -281,6 +279,12 @@ class Domain(models.Model):
         ordering = ["health_status", "name", "expiration"]
         verbose_name = "Domain"
         verbose_name_plural = "Domains"
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(name__regex=CANONICAL_DOMAIN_PATTERN),
+                name="shepherd_domain_canonical_name",
+            ),
+        ]
 
     def natural_key(self):  # pragma: no cover
         return self.name
@@ -289,7 +293,11 @@ class Domain(models.Model):
         return reverse("shepherd:domain_detail", args=[str(self.id)])
 
     def clean(self, *args, **kwargs):
-        self.name = self.name.lower().replace(" ", "")
+        if self.name:
+            try:
+                self.name = validate_inventory_domain_name.canonicalize(self.name.replace(" ", ""))
+            except ValidationError as error:
+                raise ValidationError({"name": error}) from error
         super().clean(*args, **kwargs)
 
     @property

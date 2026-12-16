@@ -3,7 +3,16 @@
 # Django Imports
 from django import template
 
+# Ghostwriter Libraries
+from ghostwriter.shepherd.validators import unicode_domain_name
+
 register = template.Library()
+
+
+@register.filter
+def unicode_domain(value):
+    """Decode internationalized labels for display using normal template escaping."""
+    return unicode_domain_name(value)
 
 
 @register.filter

@@ -340,10 +340,37 @@ actions:
       - role: manager
       - role: service
     comment: User `whoami` query for JWTs, API tokens, and service tokens
+  - name: domainByName
+    definition:
+      kind: ""
+      handler: '{{ACTIONS_URL_BASE}}/domainByName'
+      forward_client_headers: true
+      headers:
+        - name: Hasura-Action-Secret
+          value_from_env: HASURA_ACTION_SECRET
+    permissions:
+      - role: user
+      - role: manager
+      - role: service
+  - name: saveDomain
+    definition:
+      kind: synchronous
+      handler: '{{ACTIONS_URL_BASE}}/saveDomain'
+      forward_client_headers: true
+      headers:
+        - name: Hasura-Action-Secret
+          value_from_env: HASURA_ACTION_SECRET
+    permissions:
+      - role: user
+      - role: manager
+    comment: Create or update a domain with a canonical IDNA name
 custom_types:
   enums: []
-  input_objects: []
+  input_objects:
+    - name: DomainWriteInput
   objects:
+    - name: DomainLookupResult
+    - name: SaveDomainResponse
     - name: LoginResponse
     - name: WhoamiOutput
     - name: ReportResponse

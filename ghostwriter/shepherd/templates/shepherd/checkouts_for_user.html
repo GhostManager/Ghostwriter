@@ -1,5 +1,7 @@
 {% extends "base_generic.html" %}
 
+{% load shepherd_tags %}
+
 {% block pagetitle %}My Active Assets{% endblock %}
 
 
@@ -39,7 +41,7 @@
               <tbody>
                 {% for entry in domains %}
                   <tr>
-                    <td class="align-middle text-start"><a class="table-primary-link" href="{{ entry.domain.get_absolute_url }}">{{ entry.domain.name }}</a></td>
+                    <td class="align-middle text-start"><a class="table-primary-link" href="{{ entry.domain.get_absolute_url }}" data-bs-toggle="tooltip" title="{{ entry.domain.name }}">{{ entry.domain.name|unicode_domain }}</a></td>
                     <td class="align-middle text-start">
                       <span class="library-tag {% if entry.domain.health_status.health_status == 'Healthy' %}library-tag-success{% else %}library-tag-danger{% endif %}">{{ entry.domain.health_status }}</span>
                     </td>

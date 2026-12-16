@@ -1,4 +1,6 @@
 {% extends "base_generic.html" %}
+
+{% load shepherd_tags %}
 {% load crispy_forms_tags %}
 
 {% block pagetitle %}Domain Form{% endblock %}
@@ -8,7 +10,7 @@
     <header class="resource-form-page-heading mb-4">
         <span class="detail-eyebrow">Domain</span>
         {% if object.pk %}
-            <h1>Edit {{ object.name }}</h1>
+            <h1>Edit <span data-bs-toggle="tooltip" title="{{ object.name }}">{{ object.name|unicode_domain }}</span></h1>
             <p>Maintain lifecycle, health, and operator context for this reusable domain.</p>
         {% else %}
             <h1>Add domain</h1>

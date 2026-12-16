@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+* Added the `saveDomain` GraphQL mutation to create or rename domains
+  * It accepts Unicode and Punycode names and stores them in canonical lowercase ASCII, using Punycode for internationalized labels
+* Added the `domainByName` GraphQL query for exact lookups by Unicode or Punycode
+  * Equivalent spellings resolve to the same record under the caller's existing read permissions, including for scoped service tokens
+  * The query returns the canonical name
+
 * Added a **Locked** indicator for domains locked by Namecheap
   * Checked-out domains show **Checked Out** alongside **Locked** in the library and domain details
   * A registrar lock blocks checkout in the UI and GraphQL. After the registrar unlocks the domain, operators can clear the recorded lock in Edit Domain or through GraphQL without waiting for a sync
@@ -17,6 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   * Recovery defaults on for new VirusTotal updates and off for manual health decisions, with an operator override
 
 ### Changed
+
+* **Breaking GraphQL change.** Clients using the `user` or `manager` role must switch from `insert_domain` to `saveDomain` for domain creation
+  * Use `saveDomain` to rename domains as well, since generated updates no longer accept the `name` field for those roles
+* Domain status fields no longer allow `null` values as this was unintended
+  * Existing domains with `null` status values will migrate to the defaults
 
 * Separated domain health and registration from inventory status
   * Inventory now uses **Available**, **Reserved**, and **Unavailable**
@@ -28,6 +39,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 * Users can no longer change the domain when editing a checkout through GraphQL
+
+## [7.3.9] - 16 December 2026
+
+### Added
+
+* Added the `idna` package to better validate the full range of valid domain name characters
+* Added a `unicode_domain` filter to convert Punycode domain names to unicode for the UI
+
+### Changed
+
+* Moved active report tracking from the browser's localStorage to the server-side `workspace_preferences` introduced in v7.3.0
+  * Selections now follow users between browsers and workstations
+
+### Fixed
+
+* Fixed objectives without a deadline causing issues for report generation (Closes #1025; PR #1028)
+* Fixed the domain name validator not accepting some valid IDNA characters for international domains (Closes #1029; PR #1030)
+* Fixed user creation error when simultaneously uploading a user avatar image (Closes #1032; PR #1035)
+* Fixed uniqueness check on client codenames (Closes #1033; PR #1035)
 
 ## [7.3.8] - 5 December 2026
 

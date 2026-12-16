@@ -5,7 +5,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("shepherd", "0053_alter_domain_name_alter_staticserver_name"),
+        ("shepherd", "0057_require_domain_statuses"),
     ]
 
     operations = [
