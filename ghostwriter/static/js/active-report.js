@@ -1,13 +1,15 @@
 (function (window, $) {
-  const DEFAULT_STORAGE_KEY = 'ghostwriter-active-report';
-
   function initActiveReport(options) {
     const settings = $.extend({
-      storageKey: DEFAULT_STORAGE_KEY,
+      channelId: '',
       reportUrlTemplate: '',
       activationUrlTemplate: '',
       redirectToShortcutAfterMessage: false,
     }, options || {});
+    // An ephemeral channel keeps open tabs in the same login session in sync.
+    const channel = settings.channelId && typeof BroadcastChannel !== 'undefined'
+      ? new BroadcastChannel('ghostwriter-working-report:' + settings.channelId)
+      : null;
 
     function templateUrl(template, reportId) {
       return template ? template.replace(/\/0(?=\/|$)/, '/' + reportId) : '';
@@ -21,10 +23,6 @@
       return templateUrl(settings.activationUrlTemplate, reportId);
     }
 
-    function getActiveReportLink(reportId) {
-      return $('.js-activate-report[activate-report-id="' + reportId + '"]').first();
-    }
-
     function getCsrfToken(element) {
       const elementToken = element
         ? element.getAttribute('activate-report-csrftoken')
@@ -33,31 +31,13 @@
       return elementToken || (formToken ? formToken.value : '');
     }
 
-    function getStoredActiveReport() {
+    function clearLegacyReportStorage() {
       try {
-        return JSON.parse(localStorage.getItem(settings.storageKey));
-      } catch (error) {
-        try {
-          localStorage.removeItem(settings.storageKey);
-        } catch (storageError) {}
-        return null;
-      }
-    }
-
-    function storeActiveReport(reportId, reportTitle, contextData) {
-      const payload = $.extend({
-        id: Number(reportId),
-        title: reportTitle || '',
-      }, contextData || {});
-      try {
-        localStorage.setItem(settings.storageKey, JSON.stringify(payload));
-      } catch (error) {}
-      return payload;
-    }
-
-    function clearStoredActiveReport() {
-      try {
-        localStorage.removeItem(settings.storageKey);
+        Object.keys(localStorage).forEach(function (key) {
+          if (key === 'ghostwriter-active-report' || key.startsWith('ghostwriter-active-report:')) {
+            localStorage.removeItem(key);
+          }
+        });
       } catch (error) {}
     }
 
@@ -269,23 +249,16 @@
       updateQuickAddControls(reportTitle);
     }
 
-    function updateActiveReportUi(reportId, reportTitle, contextData, shouldStore) {
+    function updateActiveReportUi(reportId, reportTitle, contextData) {
       const context = $.extend({}, contextData || {});
       updateActivationControls(reportId);
       updateEngagementContext(reportId, reportTitle, context);
-      const stored = shouldStore === false
-        ? $.extend({id: Number(reportId), title: reportTitle || ''}, context)
-        : storeActiveReport(reportId, reportTitle, context);
-      document.dispatchEvent(new CustomEvent('ghostwriter:working-report-changed', {
-        detail: stored,
-      }));
-      return getActiveReportLink(reportId).length > 0;
+      const detail = $.extend({id: Number(reportId), title: reportTitle || ''}, context);
+      document.dispatchEvent(new CustomEvent('ghostwriter:working-report-changed', {detail: detail}));
+      return detail;
     }
 
-    function activateReport(url, reportId, reportTitle, csrftoken, options) {
-      const activationOptions = $.extend({
-        showMessage: true,
-      }, options || {});
+    function activateReport(url, reportId, reportTitle, csrftoken) {
       return $.ajax({
         url: url,
         type: 'POST',
@@ -300,9 +273,12 @@
         },
       }).done(function (data) {
         if (data.result === 'success') {
-          updateActiveReportUi(reportId, data.report || reportTitle, data);
+          const detail = updateActiveReportUi(reportId, data.report || reportTitle, data);
+          if (channel) {
+            channel.postMessage(detail);
+          }
         }
-        if (activationOptions.showMessage && data.message) {
+        if (data.message) {
           displayToastTop({
             type: data.result,
             string: data.message,
@@ -315,45 +291,17 @@
             window.location.href = getActiveReportUrl(reportId);
           }, 5000);
         }
-      }).fail(function () {
-        if (!activationOptions.showMessage) {
-          clearStoredActiveReport();
-        }
       });
     }
 
-    function restoreStoredActiveReport() {
+    function initializeWorkingReport() {
+      clearLegacyReportStorage();
       const serverContext = shellContext();
       if (serverContext && serverContext.id) {
-        updateActiveReportUi(
-          serverContext.id,
-          serverContext.title,
-          serverContext,
-          true
-        );
-        return;
-      }
-
-      const storedReport = getStoredActiveReport();
-      if (!storedReport || !storedReport.id) {
+        updateActiveReportUi(serverContext.id, serverContext.title, serverContext);
+      } else {
         updateQuickAddControls('');
-        return;
       }
-
-      const activationControl = getActiveReportLink(storedReport.id).get(0);
-      const activationUrl = activationControl
-        ? activationControl.getAttribute('activate-report-url')
-        : getActivationUrl(storedReport.id);
-      if (!activationUrl) {
-        return;
-      }
-      activateReport(
-        activationUrl,
-        storedReport.id,
-        storedReport.title,
-        getCsrfToken(activationControl),
-        {showMessage: false}
-      );
     }
 
     $(document)
@@ -363,45 +311,31 @@
         event.stopImmediatePropagation();
 
         const reportId = this.getAttribute('activate-report-id');
-        const engagement = document.querySelector('.engagement-context');
-        if (
-          engagement
-          && String(engagement.dataset.activeReportId) === String(reportId)
-        ) {
-          document.dispatchEvent(new CustomEvent('ghostwriter:working-report-confirmed', {
-            detail: {
-              id: Number(reportId),
-              title: engagement.dataset.activeReportTitle || '',
-            },
-          }));
-          return;
-        }
-
-        activateReport(
+        const request = activateReport(
           this.getAttribute('activate-report-url') || getActivationUrl(reportId),
           reportId,
           this.dataset.reportTitle || $.trim($(this).text()),
           getCsrfToken(this)
         );
+        this.dispatchEvent(new CustomEvent('ghostwriter:working-report-selection', {
+          bubbles: true,
+          detail: {reportId, request},
+        }));
       });
 
-    window.addEventListener('storage', function (event) {
-      if (event.key !== settings.storageKey || !event.newValue) {
-        return;
-      }
-      try {
-        const report = JSON.parse(event.newValue);
+    if (channel) {
+      channel.addEventListener('message', function (event) {
+        const report = event.data;
         if (report && report.id) {
-          updateActiveReportUi(report.id, report.title, report, false);
+          updateActiveReportUi(report.id, report.title, report);
         }
-      } catch (error) {}
-    });
+      });
+    }
 
-    $(restoreStoredActiveReport);
+    $(initializeWorkingReport);
 
     return {
       activate: activateReport,
-      getStored: getStoredActiveReport,
       update: updateActiveReportUi,
     };
   }

@@ -1,31 +1,17 @@
 # Django Imports
 from django.conf import settings
+from django.utils.crypto import salted_hmac
 
 # Ghostwriter Libraries
 from ghostwriter.home.editor_shortcuts import get_editor_shortcuts_date_config
 from ghostwriter.home.navigation import get_sidebar_navigation
-from ghostwriter.home.working_context import get_pinned_work
+from ghostwriter.home.working_context import get_pinned_work, get_working_report
 from ghostwriter.oplog.models import Oplog
-from ghostwriter.reporting.models import Report
 
 
 def get_active_engagement(request):
     """Return the user's working report and its engagement context."""
-    if not request.user.is_authenticated:
-        return None
-
-    active_report = request.session.get("active_report") or {}
-    try:
-        report_id = int(active_report.get("id"))
-    except (TypeError, ValueError):
-        return None
-
-    report = (
-        Report.user_viewable(request.user)
-        .select_related("project", "project__client", "project__project_type")
-        .filter(pk=report_id)
-        .first()
-    )
+    report = get_working_report(request)
     if not report:
         return None
 
@@ -48,10 +34,14 @@ def selected_settings(request):
     active_report_id = (
         active_engagement["report"].id if active_engagement else None
     )
+    session_key = request.session.session_key if request.user.is_authenticated else None
     return {
         "VERSION": settings.VERSION,
         "RELEASE_DATE": settings.RELEASE_DATE,
         "active_engagement": active_engagement,
+        "working_report_channel": (
+            salted_hmac("ghostwriter.working-report", session_key).hexdigest() if session_key else ""
+        ),
         "pinned_work": (
             get_pinned_work(request.user, active_report_id)
             if request.user.is_authenticated

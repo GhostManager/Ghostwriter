@@ -2,10 +2,13 @@
 
 # Django Imports
 from django.contrib import admin
+from django.contrib.admin.widgets import AdminFileWidget
 from django.contrib.auth import admin as auth_admin
 from django.contrib.auth import get_user_model
+from django.contrib.auth.forms import AdminUserCreationForm
 from django.contrib.auth.models import Group
 from django.contrib.sessions.models import Session
+from django.urls import reverse
 from django.utils.translation import gettext_lazy as _
 
 # 3rd Party Libraries
@@ -35,13 +38,33 @@ class SessionAdmin(admin.ModelAdmin):
 admin.site.register(Session, SessionAdmin)
 
 
+class AdminAvatarWidget(AdminFileWidget):
+    template_name = "users/admin_avatar_widget.html"
+
+    def get_context(self, name, value, attrs):
+        context = super().get_context(name, value, attrs)
+        if context["widget"]["is_initial"]:
+            context["widget"]["avatar_url"] = reverse("users:avatar_download", args=[value.instance.user.username])
+        return context
+
+
 class AdminProfileInline(admin.StackedInline):
     model = UserProfile
     can_delete = False
     verbose_name_plural = "User profiles"
 
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        if db_field.name == "avatar":
+            kwargs["widget"] = AdminAvatarWidget
+        return super().formfield_for_dbfield(db_field, request, **kwargs)
+
+
+class UserAdminAddForm(AdminUserCreationForm):
+    avatar = UserProfile._meta.get_field("avatar").formfield()
+
 
 class UserAdmin(auth_admin.UserAdmin):
+    add_form = UserAdminAddForm
     list_display = (
         "name",
         "username",
@@ -87,7 +110,7 @@ class UserAdmin(auth_admin.UserAdmin):
             None,
             {
                 "classes": ("wide",),
-                "fields": ("username", "password1", "password2"),
+                "fields": ("username", "password1", "password2", "avatar"),
             },
         ),
     )
@@ -98,6 +121,17 @@ class UserAdmin(auth_admin.UserAdmin):
     )
     list_display_links = ("name", "username", "email")
     inlines = (AdminProfileInline,)
+
+    def get_inlines(self, request, obj=None):
+        # The post-save signal creates the profile when the user is added
+        return super().get_inlines(request, obj) if obj is not None else ()
+
+    def save_related(self, request, form, formsets, change):
+        super().save_related(request, form, formsets, change)
+        if not change and (avatar := form.cleaned_data.get("avatar")):
+            profile = form.instance.userprofile
+            profile.avatar = avatar
+            profile.save(update_fields=["avatar"])
 
 
 admin.site.register(User, UserAdmin)
