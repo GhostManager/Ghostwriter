@@ -213,23 +213,25 @@ def update_project_contacts(request, pk):
     return HttpResponse(html)
 
 
+def generate_unique_codename():
+    """Generate a codename unused by existing clients and projects."""
+    while True:
+        codename = codenames.codename(uppercase=True)
+        if (
+            not Project.objects.filter(codename__iexact=codename).exists()
+            and not Client.objects.filter(codename__iexact=codename).exists()
+        ):
+            return codename
+
+
 @login_required
 def roll_codename(request):
     """Fetch a unique codename for use with a model."""
     try:
-        codename_verified = False
-        new_codename = None
-        while not codename_verified:
-            new_codename = codenames.codename(uppercase=True)
-            if (
-                not Project.objects.filter(codename__iexact=new_codename).exists()
-                and not Client.objects.filter(codename__iexact=new_codename).exists()
-            ):
-                codename_verified = True
         data = {
             "result": "success",
             "message": "Codename successfully generated",
-            "codename": new_codename,
+            "codename": generate_unique_codename(),
         }
         logger.info(
             "Generated new codename at request of %s",
@@ -1433,16 +1435,8 @@ class ClientCreate(RoleBasedAccessControlMixin, CreateView):
 
 
     def get_initial(self):
-        # Generate and assign a unique codename to the project
-        codename_verified = False
-        codename = ""
-        while not codename_verified:
-            codename = codenames.codename(uppercase=True)
-            clients = Client.objects.filter(codename__iexact="foo")
-            if not clients:
-                codename_verified = True
         return {
-            "codename": codename,
+            "codename": generate_unique_codename(),
             "extra_fields": ExtraFieldSpec.initial_json(self.model),
         }
 
@@ -1908,17 +1902,9 @@ class ProjectCreate(RoleBasedAccessControlMixin, CreateView):
             return super().form_invalid(form)
 
     def get_initial(self):
-        # Generate and assign a unique codename to the project
-        codename_verified = False
-        codename = ""
-        while not codename_verified:
-            codename = codenames.codename(uppercase=True)
-            projects = Project.objects.filter(codename__iexact=codename)
-            if not projects:
-                codename_verified = True
         return {
             "client": self.client,
-            "codename": codename,
+            "codename": generate_unique_codename(),
         }
 
 
