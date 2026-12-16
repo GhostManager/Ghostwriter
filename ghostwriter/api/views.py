@@ -1425,6 +1425,12 @@ class GraphqlSaveDomain(JwtRequiredMixin, HasuraActionView):
         try:
             with transaction.atomic():
                 domain = Domain() if domain_id is None else Domain.objects.select_for_update().get(pk=domain_id)
+                if domain_id is not None and "domainStatusId" in values:
+                    status_id = Domain._meta.get_field("domain_status").target_field.to_python(values["domainStatusId"])
+                    if status_id != domain.domain_status_id and domain.current_checkout():
+                        raise ValidationError(
+                            "Wait for this domain's checkout to end or release it before trying to change inventory status."
+                        )
                 values = values.copy()
                 if "name" in values:
                     values["name"] = validate_inventory_domain_name.canonicalize(values["name"])

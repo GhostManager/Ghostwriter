@@ -3065,6 +3065,41 @@ class GraphqlDomainByNameTests(TestCase):
 
 
 class GraphqlSaveDomainTests(TestCase):
+    def test_checkout_blocks_inventory_changes_but_allows_other_edits(self):
+        user = UserFactory(role="user")
+        _, token = generate_user_jwt(user)
+        unavailable = DomainStatusFactory(domain_status="Unavailable")
+        domain = DomainFactory(domain_status=unavailable)
+        HistoryFactory(domain=domain, operator=user)
+        uri = reverse("api:graphql_save_domain")
+
+        def save(status_id):
+            return self.client.post(
+                uri,
+                {"input": {"domain": {"domainStatusId": status_id, "description": "Edited"}, "domainId": domain.pk}},
+                content_type="application/json",
+                HTTP_HASURA_ACTION_SECRET=ACTION_SECRET,
+                HTTP_AUTHORIZATION=f"Bearer {token}",
+            )
+
+        for status in ("Available", "Reserved"):
+            with self.subTest(status=status):
+                response = save(DomainStatusFactory(domain_status=status).pk)
+                self.assertEqual(response.status_code, 400, response.content)
+                self.assertEqual(
+                    response.json()["message"],
+                    "Wait for this domain's checkout to end or release it before trying to change inventory status.",
+                )
+        domain.refresh_from_db()
+        self.assertEqual(domain.domain_status, unavailable)
+        self.assertTrue(domain.current_checkout())
+
+        response = save(str(unavailable.pk))
+        self.assertEqual(response.status_code, 200, response.content)
+        domain.refresh_from_db()
+        self.assertEqual(domain.description, "Edited")
+        self.assertEqual(domain.domain_status, unavailable)
+
     def test_rejects_null_text_fields_on_create_and_update(self):
         user = UserFactory(role="user")
         _, token = generate_user_jwt(user)
