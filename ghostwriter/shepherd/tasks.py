@@ -814,7 +814,7 @@ def fetch_namecheap_domains():
                         )
                         entry["whois_status"] = WhoisStatus.objects.get(pk=3)
 
-            lock_state = domain.get("IsLocked")
+            lock_state = domain.get("IsLocked", "").strip().lower()
             if lock_state in ("true", "false"):
                 entry["registrar_locked"] = lock_state == "true"
 

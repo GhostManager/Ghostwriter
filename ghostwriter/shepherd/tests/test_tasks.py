@@ -273,7 +273,7 @@ class DomainHealthTaskTests(TestCase):
             ok=True,
             content=b"""<ApiResponse Status="OK"><CommandResponse>
                 <DomainGetListResult><Domain Name="app.example.com" IsExpired="false"
-                    IsLocked="true" AutoRenew="true" WhoisGuard="ENABLED"
+                    IsLocked="True" AutoRenew="true" WhoisGuard="ENABLED"
                     Created="01/01/2025" Expires="01/01/2099"/></DomainGetListResult>
                 <Paging><TotalItems>1</TotalItems><PageSize>10</PageSize></Paging>
                 </CommandResponse></ApiResponse>""",
@@ -308,12 +308,12 @@ class DomainHealthTaskTests(TestCase):
 
         response = session.return_value.get.return_value
         locked_response = response.content
-        response.content = locked_response.replace(b' IsLocked="true"', b'')
+        response.content = locked_response.replace(b' IsLocked="True"', b'')
         self.assertEqual(fetch_namecheap_domains()["errors"], {})
         self.domain.refresh_from_db()
         self.assertTrue(self.domain.registrar_locked)
 
-        response.content = locked_response.replace(b'IsLocked="true"', b'IsLocked="false"')
+        response.content = locked_response.replace(b'IsLocked="True"', b'IsLocked="False"')
         self.assertEqual(fetch_namecheap_domains()["errors"], {})
         self.domain.refresh_from_db()
         self.assertFalse(self.domain.registrar_locked)
