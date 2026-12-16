@@ -2995,6 +2995,58 @@ class HasuraCreateUserTests(TestCase):
         self.assertJSONEqual(force_str(response.content), result)
 
 
+class GraphqlDomainByNameTests(TestCase):
+    @patch("ghostwriter.api.views.requests.post")
+    def test_lookup_uses_canonical_name_and_caller_credential(self, post):
+        _, token = generate_user_jwt(UserFactory(role="user"))
+        post.return_value.json.return_value = {"data": {"domain": []}}
+        uri = reverse("api:graphql_domain_by_name")
+        for name in ("bücher.example", "XN--BCHER-KVA.EXAMPLE."):
+            response = self.client.post(
+                uri, {"input": {"name": name}}, content_type="application/json",
+                HTTP_HASURA_ACTION_SECRET=ACTION_SECRET, HTTP_AUTHORIZATION=f"Bearer {token}",
+            )
+            self.assertEqual(response.status_code, 200)
+            self.assertIsNone(response.json())
+            self.assertEqual(post.call_args.kwargs["headers"], {"Authorization": f"Bearer {token}"})
+            self.assertEqual(post.call_args.kwargs["json"]["variables"], {"name": "xn--bcher-kva.example"})
+
+
+class GraphqlSaveDomainTests(TestCase):
+    def test_equivalent_domain_names_share_the_canonical_key(self):
+        user = UserFactory(role="user")
+        _, token = generate_user_jwt(user)
+        existing = DomainFactory(name="placeholder.example")
+        model = type(existing)
+        uri = reverse("api:graphql_save_domain")
+        fields = {
+            "creation": "2025-01-01",
+            "expiration": "2027-01-01",
+            "whoisStatusId": existing.whois_status_id,
+            "healthStatusId": existing.health_status_id,
+            "domainStatusId": existing.domain_status_id,
+        }
+
+        def save(name, domain_id=None):
+            return self.client.post(
+                uri,
+                {"input": {"domain": {**fields, "name": name}, "domainId": domain_id}},
+                content_type="application/json",
+                HTTP_HASURA_ACTION_SECRET=ACTION_SECRET,
+                HTTP_AUTHORIZATION=f"Bearer {token}",
+            )
+
+        created = save("bücher.example")
+        self.assertEqual(created.status_code, 200, created.content)
+        self.assertEqual(created.json()["name"], "xn--bcher-kva.example")
+        pk = created.json()["id"]
+        self.assertEqual(save("XN--BCHER-KVA.EXAMPLE.").status_code, 400)
+        self.assertEqual(save("bücher.example.", existing.pk).status_code, 400)
+        self.assertEqual(save("XN--BCHER-KVA.EXAMPLE.", pk).json(), created.json())
+        self.assertEqual(model.objects.get(pk=pk).name, "xn--bcher-kva.example")
+        self.assertEqual(model.objects.get(pk=existing.pk).name, "placeholder.example")
+
+
 # Tests related to Hasura Event Triggers
 
 

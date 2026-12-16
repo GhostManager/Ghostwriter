@@ -52,6 +52,7 @@ DISALLOWED_SERVICE_HEADERS = {
 }
 
 EXPECTED_SERVICE_ACTIONS = {
+    "domainByName",
     "downloadEvidence",
     "downloadOplogRecording",
     "finding_by_tag",
@@ -792,7 +793,8 @@ class HasuraMetadataServiceRoleTests(SimpleTestCase):
             if not has_static_requirements and not overrides_requirements:
                 actions_missing_authorization.append(action["name"])
 
-        self.assertEqual(actions_missing_authorization, ["whoami"])
+        # domainByName delegates row authorization to Hasura using the caller's token.
+        self.assertCountEqual(actions_missing_authorization, ["whoami", "domainByName"])
 
     def test_service_action_metadata_matches_project_read_contract(self):
         actions_metadata = load_yaml(HASURA_METADATA_DIR / "actions.yaml")
@@ -920,15 +922,13 @@ class HasuraMetadataUserRoleTests(SimpleTestCase):
         self.assertEqual(delete_permission["filter"], expected_mutation_filter)
 
     def test_inventory_mutations_validate_user_controlled_names(self):
+        domains = load_yaml(HASURA_TABLE_DIR / "public_shepherd_domain.yaml")
+        for role in ("manager", "user"):
+            self.assertIsNone(get_role_permission(domains, role, "insert_permissions"))
+            update = get_role_permission(domains, role, "update_permissions")
+            self.assertNotIn("name", update["permission"]["columns"])
+
         expected_checks = {
-            "public_shepherd_domain.yaml": {
-                "name": {
-                    "_regex": (
-                        r"^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+"
-                        r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.?$"
-                    )
-                }
-            },
             "public_shepherd_staticserver.yaml": {
                 "name": {
                     "_regex": r"^(?:[A-Za-z0-9](?:[A-Za-z0-9._-]{0,253}[A-Za-z0-9])?)?$"
