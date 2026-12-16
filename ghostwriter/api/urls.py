@@ -19,6 +19,8 @@ from ghostwriter.api.views import (
     GraphqlAttachFinding,
     GraphqlAuthenticationWebhook,
     GraphqlCheckoutDomain,
+    GraphqlDomainByName,
+    GraphqlSaveDomain,
     GraphqlCheckoutServer,
     GraphqlUserCreate,
     GraphqlDeleteReportTemplateAction,
@@ -71,6 +73,8 @@ urlpatterns = [
     ),
     path("generateReport", csrf_exempt(GraphqlGenerateReport.as_view()), name="graphql_generate_report"),
     path("checkoutDomain", csrf_exempt(GraphqlCheckoutDomain.as_view()), name="graphql_checkout_domain"),
+    path("domainByName", csrf_exempt(GraphqlDomainByName.as_view()), name="graphql_domain_by_name"),
+    path("saveDomain", csrf_exempt(GraphqlSaveDomain.as_view()), name="graphql_save_domain"),
     path("checkoutServer", csrf_exempt(GraphqlCheckoutServer.as_view()), name="graphql_checkout_server"),
     path("generateCodename", csrf_exempt(GraphqlGenerateCodenameAction.as_view()), name="graphql_generate_codename"),
     path(

@@ -23,7 +23,6 @@ For example, using Postman:
 
 5.  Click _Save_ and wait a bit for Postman to process the definitions
 
-
 In the _Collections_ tab, you can create requests with the newly created API. Select GraphQL as the format for the body and then select the API you just created from the dropdown list. Postman should auto-fetch the schema to enable auto-complete.
 
 
@@ -68,6 +67,42 @@ Both of these queries return the same result:
 ### Special Queries and Mutations
 
 Some queries and mutations have to break away from the above rules. These are special actions that trigger additional business logic before or after the action is completed.
+
+#### Creating and Renaming Domains
+
+Use `saveDomain` to create a domain or change its name. Pass `domainId` to update an existing record. The action accepts Unicode or Punycode and returns the canonical lowercase ASCII name used by domain queries and checkout relationships.
+
+```graphql
+mutation {
+  saveDomain(
+    domain: {
+      name: "bücher.example"
+      creation: "2026-01-01"
+      expiration: "2027-01-01"
+    }
+  ) {
+    id
+    name
+  }
+}
+```
+
+Replace generated `insert_domain` mutations with `saveDomain`. Existing `update_domain` mutations can still update fields other than the name. Creating or renaming a record to a name that matches an existing domain returns a validation error.
+
+#### Looking up a domain by name
+
+Use `domainByName` for an exact lookup with the caller's domain read permissions:
+
+```graphql
+query {
+  domainByName(name: "BÜCHER.EXAMPLE.") {
+    id
+    name
+  }
+}
+```
+
+Unicode, Punycode, case variants, and a final dot resolve to the same record. The returned name is canonical ASCII (`xn--bcher-kva.example`). Missing domains and domains outside a service token's scope both return `null`. Invalid names produce a GraphQL error. Raw `domain(where: ...)` filters compare against the stored name directly.
 
 #### Domain and Server Checkouts
 

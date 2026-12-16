@@ -32,6 +32,7 @@ from django.views.generic.edit import FormView
 
 # 3rd Party Libraries
 import pytz
+import requests
 from channels.layers import get_channel_layer
 from dateutil.parser import parse as parse_date
 from dateutil.parser._parser import ParserError
@@ -99,6 +100,7 @@ from ghostwriter.shepherd.models import (
     ServerStatus,
     StaticServer,
 )
+from ghostwriter.shepherd.validators import validate_inventory_domain_name
 
 # Using __name__ resolves to ghostwriter.api.views
 logger = logging.getLogger(__name__)
@@ -1321,6 +1323,106 @@ class GraphqlDownloadEvidence(JwtRequiredMixin, HasuraActionView):
                 "fileBase64": encoded_data,
             }
         )
+
+
+class GraphqlDomainByName(JwtRequiredMixin, HasuraActionView):
+    """Resolve an exact canonical name under the caller's Hasura select permissions."""
+
+    required_inputs = ["name"]
+    allow_service_token = True
+
+    def post(self, request, *args, **kwargs):
+        try:
+            name = validate_inventory_domain_name.canonicalize(self.input["name"])
+        except ValidationError as error:
+            return JsonResponse(utils.generate_hasura_error_payload(" ".join(error.messages), "InvalidDomain"), status=400)
+
+        try:
+            response = requests.post(
+                f"http://{settings.GRAPHQL_HOST}:8080/v1/graphql",
+                headers={"Authorization": f"Bearer {self.encoded_token}"},
+                json={
+                    "query": "query Lookup($name: String!) { domain(where: {name: {_eq: $name}}, limit: 1) { id name } }",
+                    "variables": {"name": name},
+                },
+                timeout=10,
+                allow_redirects=False,
+            )
+            response.raise_for_status()
+            payload = response.json()
+            if "errors" in payload:
+                raise ValueError("Hasura rejected domain lookup")
+            rows = payload["data"]["domain"]
+        except (requests.RequestException, ValueError, KeyError, TypeError):
+            return JsonResponse(utils.generate_hasura_error_payload("Domain lookup failed", "LookupFailed"), status=502)
+        return JsonResponse(rows[0] if rows else None, safe=False)
+
+
+class GraphqlSaveDomain(JwtRequiredMixin, HasuraActionView):
+    """Validate and save a domain before returning its canonical name to Hasura."""
+
+    required_inputs = ["domain"]
+    fields = {
+        "name": "name",
+        "autoRenew": "auto_renew",
+        "burnedExplanation": "burned_explanation",
+        "categorization": "categorization",
+        "creation": "creation",
+        "description": "description",
+        "dns": "dns",
+        "domainStatusId": "domain_status_id",
+        "expiration": "expiration",
+        "expired": "expired",
+        "extraFields": "extra_fields",
+        "healthStatusId": "health_status_id",
+        "lastHealthCheck": "last_health_check",
+        "registrar": "registrar",
+        "resetDns": "reset_dns",
+        "whoisStatusId": "whois_status_id",
+    }
+
+    def post(self, request, *args, **kwargs):
+        role = self.user_obj.role
+        if role not in {"user", "manager", "admin"}:
+            return JsonResponse(utils.generate_hasura_error_payload("Unauthorized access", "Unauthorized"), status=403)
+
+        values = self.input["domain"]
+        domain_id = self.input.get("domainId")
+        allowed_fields = set(self.fields)
+        if domain_id is not None or role == "manager":
+            allowed_fields.remove("lastHealthCheck")
+        if domain_id is None and role == "manager":
+            allowed_fields.remove("burnedExplanation")
+        if not isinstance(values, dict) or not values or values.keys() - allowed_fields:
+            return JsonResponse(
+                utils.generate_hasura_error_payload("Invalid domain fields", "InvalidRequestBody"), status=400
+            )
+
+        try:
+            with transaction.atomic():
+                domain = Domain() if domain_id is None else Domain.objects.select_for_update().get(pk=domain_id)
+                values = values.copy()
+                if "name" in values:
+                    values["name"] = validate_inventory_domain_name.canonicalize(values["name"])
+                for key, value in values.items():
+                    setattr(domain, self.fields[key], value)
+                # An empty object is the model default for extra fields.
+                domain.full_clean(exclude=["extra_fields"] if domain.extra_fields == {} else None)
+                domain.save()
+        except Domain.DoesNotExist:
+            return JsonResponse(utils.generate_hasura_error_payload("Domain not found", "DomainNotFound"), status=404)
+        except ValidationError as error:
+            return JsonResponse(
+                utils.generate_hasura_error_payload(" ".join(error.messages), "InvalidDomain"), status=400
+            )
+        except IntegrityError:
+            if not Domain.objects.filter(name=domain.name).exclude(pk=domain_id).exists():
+                raise
+            return JsonResponse(
+                utils.generate_hasura_error_payload("A domain with this name already exists", "InvalidDomain"), status=400
+            )
+
+        return JsonResponse({"id": domain.pk, "name": domain.name})
 
 
 class GraphqlCheckoutDomain(HasuraCheckoutView):

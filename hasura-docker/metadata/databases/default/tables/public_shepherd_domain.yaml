@@ -70,51 +70,6 @@ array_relationships:
         remote_table:
           name: api_service_token_domain_access
           schema: public
-insert_permissions:
-  - role: manager
-    permission:
-      check:
-        name:
-          _regex: '^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.?$'
-      columns:
-        - auto_renew
-        - categorization
-        - creation
-        - dns
-        - domain_status_id
-        - expiration
-        - expired
-        - extra_fields
-        - health_status_id
-        - name
-        - description
-        - registrar
-        - reset_dns
-        - vt_permalink
-        - whois_status_id
-  - role: user
-    permission:
-      check:
-        name:
-          _regex: '^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.?$'
-      columns:
-        - auto_renew
-        - burned_explanation
-        - categorization
-        - creation
-        - dns
-        - domain_status_id
-        - expiration
-        - expired
-        - extra_fields
-        - health_status_id
-        - last_health_check
-        - name
-        - description
-        - registrar
-        - reset_dns
-        - vt_permalink
-        - whois_status_id
 select_permissions:
   - role: manager
     permission:
@@ -164,16 +119,13 @@ update_permissions:
         - expired
         - extra_fields
         - health_status_id
-        - name
         - description
         - registrar
         - reset_dns
         - vt_permalink
         - whois_status_id
       filter: {}
-      check:
-        name:
-          _regex: '^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.?$'
+      check: {}
   - role: user
     permission:
       columns:
@@ -187,16 +139,13 @@ update_permissions:
         - expired
         - extra_fields
         - health_status_id
-        - name
         - description
         - registrar
         - reset_dns
         - vt_permalink
         - whois_status_id
       filter: {}
-      check:
-        name:
-          _regex: '^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.?$'
+      check: {}
 event_triggers:
   - name: CleanDomainName
     definition:
