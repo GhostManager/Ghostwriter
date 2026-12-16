@@ -3065,6 +3065,36 @@ class GraphqlDomainByNameTests(TestCase):
 
 
 class GraphqlSaveDomainTests(TestCase):
+    def test_expiration_before_purchase_is_rejected_on_create_and_partial_update(self):
+        _, token = generate_user_jwt(UserFactory(role="user"))
+        existing = DomainFactory(creation=date(2025, 1, 1), expiration=date(2026, 1, 1))
+        create_fields = {
+            "name": "invalid-dates.example",
+            "creation": "2025-01-01",
+            "expiration": "2024-12-31",
+            "domainStatusId": existing.domain_status_id,
+            "healthStatusId": existing.health_status_id,
+            "whoisStatusId": existing.whois_status_id,
+        }
+        for domain_id, fields in (
+            (None, create_fields),
+            (existing.pk, {"creation": "2026-01-02"}),
+            (existing.pk, {"expiration": "2024-12-31"}),
+        ):
+            with self.subTest(fields=fields):
+                response = self.client.post(
+                    reverse("api:graphql_save_domain"),
+                    {"input": {"domain": fields, "domainId": domain_id}},
+                    content_type="application/json",
+                    HTTP_HASURA_ACTION_SECRET=ACTION_SECRET,
+                    HTTP_AUTHORIZATION=f"Bearer {token}",
+                )
+                self.assertEqual(response.status_code, 400, response.content)
+                self.assertEqual(response.json()["message"], "The provided expiration date comes before the purchase date.")
+        self.assertFalse(type(existing).objects.filter(name=create_fields["name"]).exists())
+        existing.refresh_from_db()
+        self.assertEqual((existing.creation, existing.expiration), (date(2025, 1, 1), date(2026, 1, 1)))
+
     def test_checkout_blocks_inventory_changes_but_allows_other_edits(self):
         user = UserFactory(role="user")
         _, token = generate_user_jwt(user)

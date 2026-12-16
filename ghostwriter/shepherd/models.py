@@ -300,6 +300,12 @@ class Domain(models.Model):
                 raise ValidationError({"name": error}) from error
         super().clean(*args, **kwargs)
 
+        # The pre-save signal also calls clean() with unconverted date strings.
+        creation = self._meta.get_field("creation").to_python(self.creation)
+        expiration = self._meta.get_field("expiration").to_python(self.expiration)
+        if creation and expiration and expiration < creation:
+            raise ValidationError(_("The provided expiration date comes before the purchase date."), code="invalid_date")
+
     @property
     def virustotal_retry_pending(self):
         """

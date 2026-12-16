@@ -361,16 +361,6 @@ class DomainForm(VirusTotalRecoveryForm):
 
     def clean(self):
         cleaned_data = super().clean()
-        expiration = cleaned_data.get("expiration")
-        creation = cleaned_data.get("creation")
-
-        # Check if expiration comes before the creation date
-        if expiration and creation and expiration < creation:
-            raise ValidationError(
-                _("The provided expiration date comes before the purchase date."),
-                code="invalid_date",
-            )
-
         if not cleaned_data.get("virustotal_recovery_present") and self.add_prefix("virustotal_recovery") not in self.data:
             cleaned_data["virustotal_recovery"] = (
                 "health_status" not in self.changed_data and self.instance.virustotal_recovery
