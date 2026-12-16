@@ -650,23 +650,33 @@ button:focus-visible {
   color: var(--primary-color);
 }
 
-a.project-context-badge:hover {
+.project-context-badges a.project-context-badge {
+  color: var(--gw-text-strong);
   font-size: 0.78rem;
-  color: var(--primary-color);
-  background: color-mix(in srgb, var(--primary-color) 10%, var(--gw-surface));
-  border-color: color-mix(in srgb, var(--primary-color) 38%, var(--gw-border));
-  box-shadow: var(--gw-shadow-xs);
-  transform: translateY(-1px);
+  transition: none;
 }
 
-a.project-context-badge {
-  font-size: 0.78rem;
-  transition: color 150ms ease, background-color 150ms ease, border-color 150ms ease,
-    box-shadow 150ms ease, transform 150ms ease;
+.project-context-badges a.project-context-badge > i {
+  color: var(--gw-text-context);
 }
 
-a.project-context-badge:focus-visible {
-  font-size: 0.78rem;
+.project-context-link-arrow {
+  font-size: 0.75em;
+}
+
+.project-context-badges a.project-context-badge:is(:hover, :focus-visible) {
+  color: var(--gw-text-context);
+  border-color: var(--gw-text-context);
+}
+
+.project-context-badges a.project-context-badge:is(:hover, :focus-visible) > span {
+  text-decoration: underline;
+}
+
+.project-context-badges a.project-context-badge:focus-visible {
+  outline: 2px solid var(--gw-focus-outline);
+  outline-offset: 2px;
+  box-shadow: none;
 }
 
 .report-status-tag {
