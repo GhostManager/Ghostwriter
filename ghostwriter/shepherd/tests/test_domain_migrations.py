@@ -1,8 +1,30 @@
-from django.db import IntegrityError, connection, transaction
+from datetime import date, timedelta
+from unittest.mock import patch
+
+from django.db import IntegrityError, connection, migrations, transaction
 from django.db.migrations.executor import MigrationExecutor
 from django.test import TransactionTestCase
 
-from ghostwriter.factories import DomainFactory, HistoryFactory
+from ghostwriter.factories import DomainStatusFactory, HealthStatusFactory, HistoryFactory, WhoisStatusFactory
+
+
+def migrate_to_legacy_schema(executor, target):
+    # The test database needs the old schema, but has no released inventory data to restore.
+    inventory = executor.loader.graph.nodes["shepherd", "0056_separate_domain_inventory_from_health"]
+    data_migration = next(operation for operation in inventory.operations if isinstance(operation, migrations.RunPython))
+    with patch.object(data_migration, "reverse_code", migrations.RunPython.noop):
+        executor.migrate([target])
+
+
+def create_legacy_domain(domains, name):
+    return domains.create(
+        name=name,
+        creation=date.today(),
+        expiration=date.today() + timedelta(days=365),
+        domain_status_id=DomainStatusFactory().pk,
+        health_status_id=HealthStatusFactory().pk,
+        whois_status_id=WhoisStatusFactory().pk,
+    )
 
 
 class CanonicalDomainMigrationTests(TransactionTestCase):
@@ -12,7 +34,7 @@ class CanonicalDomainMigrationTests(TransactionTestCase):
     def setUp(self):
         self.addCleanup(self.restore_schema)
         executor = MigrationExecutor(connection)
-        executor.migrate([self.before])
+        migrate_to_legacy_schema(executor, self.before)
         apps = executor.loader.project_state([self.before]).apps
         self.domains = apps.get_model("shepherd", "Domain").objects
         self.histories = apps.get_model("shepherd", "History").objects
@@ -26,10 +48,9 @@ class CanonicalDomainMigrationTests(TransactionTestCase):
         executor.migrate(executor.loader.graph.leaf_nodes())
 
     def legacy_domain(self, name):
-        domain = DomainFactory()
-        self.original_names[domain.pk] = domain.name
-        self.domains.filter(pk=domain.pk).update(name=name)
-        HistoryFactory(domain=domain)
+        domain = create_legacy_domain(self.domains, name)
+        self.original_names[domain.pk] = f"legacy-{domain.pk}.example"
+        HistoryFactory(domain=None, domain_id=domain.pk)
         return domain.pk
 
     def test_canonicalizes_unicode_and_preserves_checkout_histories(self):
@@ -69,7 +90,7 @@ class RequiredDomainStatusesMigrationTests(TransactionTestCase):
     def test_fills_only_null_statuses_and_prevents_clearing_them(self):
         executor = MigrationExecutor(connection)
         self.addCleanup(lambda: MigrationExecutor(connection).migrate(executor.loader.graph.leaf_nodes()))
-        executor.migrate([self.before])
+        migrate_to_legacy_schema(executor, self.before)
         apps = executor.loader.project_state([self.before]).apps
         domains = apps.get_model("shepherd", "Domain").objects
         defaults = {}
@@ -81,8 +102,8 @@ class RequiredDomainStatusesMigrationTests(TransactionTestCase):
             status, _ = apps.get_model("shepherd", model).objects.get_or_create(**{field: label})
             defaults[f"{field}_id"] = status.pk
 
-        missing = DomainFactory()
-        existing = DomainFactory()
+        missing = create_legacy_domain(domains, "missing-status.example")
+        existing = create_legacy_domain(domains, "existing-status.example")
         retained = {field: getattr(existing, field) for field in defaults}
         domains.filter(pk=missing.pk).update(**dict.fromkeys(defaults))
 

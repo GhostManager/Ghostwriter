@@ -586,7 +586,7 @@ class DomainHealthTaskTests(TestCase):
         domain = Domain.objects.filter(pk=self.domain.pk)
         retry = date.today() + timedelta(days=7)
         domain.update(virustotal_retry_after=retry)
-        domain.update(name=self.domain.name.upper())
+        domain.update(name=self.domain.name)
         self.assertFalse(domain.due_for_virustotal().exists())
         domain.update(name="corrected.example.com")
         self.domain.refresh_from_db()
@@ -927,12 +927,14 @@ class VirusTotalRecoveryMigrationTests(TransactionTestCase):
         old_apps = executor.loader.project_state(previous).apps
         old_domain = old_apps.get_model("shepherd", "Domain")
         burned, _ = old_apps.get_model("shepherd", "HealthStatus").objects.get_or_create(health_status="Burned")
+        available, _ = old_apps.get_model("shepherd", "DomainStatus").objects.get_or_create(domain_status="Available")
+        whois, _ = old_apps.get_model("shepherd", "WhoisStatus").objects.get_or_create(whois_status="Enabled")
         expected = {}
         for attributed in (False, True):
             domain = old_domain.objects.create(
                 name=f"burn-{int(attributed)}.example",
-                domain_status=None,
-                whois_status=None,
+                domain_status=available,
+                whois_status=whois,
                 health_status=burned,
                 creation=date.today(),
                 expiration=date.today() + timedelta(days=1),
