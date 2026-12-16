@@ -2,6 +2,7 @@
 import logging
 import os
 from datetime import date, datetime, timedelta
+from unittest.mock import patch
 
 # 3rd Party Libraries
 import factory
@@ -191,6 +192,17 @@ class RollCodenameViewTests(TestCase):
     def test_view_requires_login(self):
         response = self.client.get(self.uri)
         self.assertEqual(response.status_code, 302)
+
+    def test_roll_skips_existing_client_and_project_codenames(self):
+        ClientFactory(codename="Client Codename")
+        ProjectFactory(codename="Project Codename")
+        with patch(
+            "ghostwriter.rolodex.views.codenames.codename",
+            side_effect=["CLIENT CODENAME", "PROJECT CODENAME", "FRESH CODENAME"],
+        ):
+            response = self.client_auth.get(self.uri)
+
+        self.assertEqual(response.json()["codename"], "FRESH CODENAME")
 
 
 # Tests related to :model:`rolodex.ProjectObjective`
@@ -632,6 +644,17 @@ class ProjectCreateTests(TestCase):
         response = self.client_mgr.get(self.no_client_uri)
         self.assertEqual(response.status_code, 200)
 
+    def test_default_codename_skips_existing_client_and_project_codenames(self):
+        ClientFactory(codename="Client Codename")
+        ProjectFactory(codename="Project Codename")
+        with patch(
+            "ghostwriter.rolodex.views.codenames.codename",
+            side_effect=["CLIENT CODENAME", "PROJECT CODENAME", "FRESH CODENAME"],
+        ):
+            response = self.client_mgr.get(self.uri)
+
+        self.assertEqual(response.context["form"]["codename"].value(), "FRESH CODENAME")
+
     def test_view_requires_login_and_permissions(self):
         response = self.client.get(self.uri)
         self.assertEqual(response.status_code, 302)
@@ -926,6 +949,17 @@ class ClientCreateViewTests(TestCase):
         response = self.client_mgr.get(self.uri)
         self.assertEqual(response.status_code, 200)
         assert_active_tab(self, response, "client")
+
+    def test_default_codename_skips_existing_client_and_project_codenames(self):
+        ClientFactory(codename="Client Codename")
+        ProjectFactory(codename="Project Codename")
+        with patch(
+            "ghostwriter.rolodex.views.codenames.codename",
+            side_effect=["CLIENT CODENAME", "PROJECT CODENAME", "FRESH CODENAME"],
+        ):
+            response = self.client_mgr.get(self.uri)
+
+        self.assertEqual(response.context["form"]["codename"].value(), "FRESH CODENAME")
 
     def test_view_uses_modern_tabs_and_native_logo_input(self):
         response = self.client_mgr.get(self.uri)

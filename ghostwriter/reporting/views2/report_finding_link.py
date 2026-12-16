@@ -24,6 +24,7 @@ from ghostwriter.commandcenter.models import ExtraFieldSpec
 from ghostwriter.commandcenter.templatetags.extra_fields import expand_evidence_and_sanitize
 from ghostwriter.commandcenter.utils import has_rich_text_content, render_rich_text_value, wrap_plain_value
 from ghostwriter.commandcenter.views import CollabModelUpdate, ExtraFieldRichTextPreviewView
+from ghostwriter.home.working_context import get_working_report_id
 from ghostwriter.modules.reportwriter.base import ReportExportError, ReportExportTemplateError
 from ghostwriter.modules.reportwriter.log_dependencies import preview_template_variables
 from ghostwriter.modules.reportwriter.report.json import ExportReportJson
@@ -59,18 +60,9 @@ class AssignFinding(RoleBasedAccessControlMixin, SingleObjectMixin, View):
 
         # Get report
         try:
-            if "report" in self.request.POST:
-                # If the POST includes an `report` value, use that
-                report_id = self.request.POST["report"]
-                report = Report.objects.get(pk=report_id)
-            else:
-                # Otherwise, use the session variable for the working report
-                active_report = self.request.session.get("active_report", None)
-                if active_report:
-                    report = Report.objects.get(pk=active_report["id"])
-                else:
-                    raise Report.DoesNotExist()
-        except (KeyError, Report.DoesNotExist, TypeError, ValueError):
+            report_id = self.request.POST.get("report", get_working_report_id(self.request))
+            report = Report.objects.get(pk=report_id)
+        except (Report.DoesNotExist, TypeError, ValueError):
             return JsonResponse({
                 "result": "error",
                 "message": "Choose a working report before adding a finding."

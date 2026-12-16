@@ -39,7 +39,7 @@ from ghostwriter.api.utils import (
     RoleBasedAccessControlMixin,
 )
 from ghostwriter.commandcenter.models import ReportConfiguration
-from ghostwriter.home.working_context import record_recent_report
+from ghostwriter.home.working_context import set_working_report
 from ghostwriter.modules.shared import add_content_disposition_header
 from ghostwriter.oplog.models import Oplog
 from ghostwriter.reporting.filters import ArchiveFilter
@@ -162,11 +162,7 @@ class ReportActivate(RoleBasedAccessControlMixin, SingleObjectMixin, View):
     def post(self, *args, **kwargs):
         report = self.get_object()
         try:
-            self.request.session["active_report"] = {}
-            self.request.session["active_report"]["id"] = report.id
-            self.request.session["active_report"]["title"] = report.title
-            self.request.session.modified = True
-            record_recent_report(self.request.user, report.id)
+            set_working_report(self.request.user, report.id)
             message = (
                 "Working report updated. Findings and observations added "
                 "from the libraries will go to {report}."
