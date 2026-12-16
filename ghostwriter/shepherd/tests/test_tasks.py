@@ -501,7 +501,9 @@ class DomainHealthTaskTests(TestCase):
         legacy_expired = DomainStatusFactory(domain_status="Expired")
         checked_out = DomainFactory(domain_status=legacy_burned, health_status=self.burned_status)
         HistoryFactory(domain=checked_out)
-        historical = DomainFactory(domain_status=legacy_expired, expired=True)
+        historical = DomainFactory(
+            domain_status=legacy_expired, expired=False, expiration=date.today() + timedelta(days=30)
+        )
         needs_review = DomainFactory(domain_status=legacy_burned, health_status=self.burned_status)
 
         migration.migrate_inventory_statuses(apps, connection.schema_editor())
@@ -512,6 +514,7 @@ class DomainHealthTaskTests(TestCase):
         self.assertEqual(checked_out.domain_status.domain_status, "Unavailable")
         self.assertEqual(checked_out.health_status, self.burned_status)
         self.assertEqual(historical.domain_status.domain_status, "Reserved")
+        self.assertTrue(historical.expired)
         self.assertTrue(historical.is_expired())
         self.assertEqual(needs_review.domain_status.domain_status, "Reserved")
         self.assertEqual(needs_review.health_status, self.burned_status)

@@ -349,6 +349,20 @@ class HistoryModelTests(TestCase):
         domain.refresh_from_db()
         self.assertEqual(domain.domain_status, self.available_status)
 
+    def test_deleting_latest_ended_checkout_releases_domain(self):
+        domain = DomainFactory(domain_status=self.unavailable_status)
+        ended = date.today() - timedelta(days=1)
+        older = HistoryFactory(domain=domain, start_date=ended - timedelta(days=3), end_date=ended)
+        latest = HistoryFactory(domain=domain, start_date=ended - timedelta(days=2), end_date=ended)
+
+        older.delete()
+        domain.refresh_from_db()
+        self.assertEqual(domain.domain_status, self.unavailable_status)
+
+        latest.delete()
+        domain.refresh_from_db()
+        self.assertEqual(domain.domain_status, self.available_status)
+
 
 class ServerStatusModelTests(TestCase):
     """Collection of tests for :model:`shepherd.ServerStatus`."""
