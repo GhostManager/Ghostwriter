@@ -17,6 +17,8 @@ def migrate_inventory_statuses(apps, schema_editor):
     if not legacy_ids:
         return
 
+    domains.filter(domain_status__domain_status="Expired", expired=False).update(expired=True)
+
     reserved, _ = statuses.get_or_create(domain_status="Reserved")
     unavailable, _ = statuses.get_or_create(domain_status="Unavailable")
     latest_checkout = history.filter(domain_id=OuterRef("pk")).order_by("-pk").values("end_date")[:1]
