@@ -2049,14 +2049,21 @@ class GraphqlUserCreate(JwtRequiredMixin, HasuraActionView):
 class GraphqlDomainUpdateEvent(HasuraEventView):
     """Event webhook to fire :model:`shepherd.Domain` signals."""
 
+    @transaction.atomic
     def post(self, request, *args, **kwargs):
-        instance = Domain.objects.get(id=self.new_data["id"])
+        instance = Domain.objects.select_for_update().get(id=self.new_data["id"])
         fields = ["name"]
         old = self.old_data or {}
-        registration_changed = any(old.get(field) != self.new_data.get(field) for field in ("expiration", "auto_renew"))
+        expiration_changed = old.get("expiration") != self.new_data.get("expiration")
+        registration_changed = expiration_changed or old.get("auto_renew") != self.new_data.get("auto_renew")
         marked_expired = self.new_data.get("expired") and not old.get("expired")
-        if (not old or registration_changed) and not marked_expired:
-            instance.expired = instance.should_mark_expired()
+        registration_matches = (
+            instance.expiration.isoformat() == self.new_data.get("expiration")
+            and instance.auto_renew == self.new_data.get("auto_renew")
+            and instance.expired == self.new_data.get("expired")
+        )
+        if (not old or registration_changed) and not marked_expired and registration_matches:
+            instance.expired = instance.should_mark_expired(expiration_changed=expiration_changed)
             fields.append("expired")
         instance.save(update_fields=fields)
         return JsonResponse(self.data, status=self.status)

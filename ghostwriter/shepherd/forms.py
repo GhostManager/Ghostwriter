@@ -385,10 +385,6 @@ class DomainForm(VirusTotalRecoveryForm):
         allow_recovery = self.instance.virustotal_recovery
         health_changed = "health_status" in self.changed_data
 
-        # Check if `expired` should be updated based on the form changes, expiration date, and auto-renew flag
-        if not self.instance.pk or {"expiration", "auto_renew"}.intersection(self.changed_data):
-            self.instance.expired = self.instance.should_mark_expired()
-
         if commit and not self.instance._state.adding:
             requested_status = self.instance.domain_status_id
             status_changed = (
@@ -402,6 +398,7 @@ class DomainForm(VirusTotalRecoveryForm):
                     "virustotal_review_revision",
                     "last_health_check",
                     "last_used_by",
+                    "expired",
                 ],
                 from_queryset=Domain.objects.select_for_update(),
             )
@@ -416,6 +413,10 @@ class DomainForm(VirusTotalRecoveryForm):
                 locked = self.cleaned_data["registrar_locked"]
                 if locked != (previous_lock == "1"):
                     self.instance.registrar_locked = locked
+        if self.instance._state.adding or {"expiration", "auto_renew"}.intersection(self.changed_data):
+            self.instance.expired = self.instance.should_mark_expired(
+                expiration_changed="expiration" in self.changed_data
+            )
         domain = super().save(commit=commit)
 
         # Restore an enabled recovery choice after the database trigger resets it on health changes

@@ -204,13 +204,13 @@ class DomainAdmin(ImportExportModelAdmin):
         if change:
             requested_status = obj.domain_status_id
             obj.refresh_from_db(
-                fields=["domain_status", "registrar_locked", "virustotal_review_revision"],
+                fields=["domain_status", "registrar_locked", "virustotal_review_revision", "expired"],
                 from_queryset=Domain.objects.select_for_update(),
             )
             if "domain_status" in form.changed_data and not obj.current_checkout():
                 obj.domain_status_id = requested_status
         if not change or {"expiration", "auto_renew"}.intersection(form.changed_data):
-            obj.expired = obj.should_mark_expired()
+            obj.expired = obj.should_mark_expired(expiration_changed="expiration" in form.changed_data)
         super().save_model(request, obj, form, change)
 
     def tag_list(self, obj):

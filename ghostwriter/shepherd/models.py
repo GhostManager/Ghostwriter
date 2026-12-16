@@ -344,9 +344,9 @@ class Domain(models.Model):
     def expired_by_date(self):
         return self.expiration < date.today()
 
-    def should_mark_expired(self):
-        """Persist date-based expiration for domains outside the auto-renewal task's renewal path."""
-        return not self.auto_renew and self.expired_by_date()
+    def should_mark_expired(self, *, expiration_changed=False):
+        """Preserve recorded expiration unless the date changes, and flag overdue manual renewals."""
+        return (self.expired and not expiration_changed) or (not self.auto_renew and self.expired_by_date())
 
     @property
     def can_checkout(self):
