@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [7.4.0] - 17 December 2026
 
 ### Added
 
@@ -43,8 +43,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-* Fixed a GraphQL permissions gap that allowed regular users to move project contacts to projects they could not access (Thanks to [@adam-palmer1](https://github.com/adam-palmer1) for reporting)
-* Removed the `insert_evidence` and `insert_evidence_one` GraphQL mutations for the `user` and `manager` roles to prevent clients from supplying arbitrary evidence file paths (Thanks to [@adam-palmer1](https://github.com/adam-palmer1) for reporting)
+* Fixed a GraphQL permissions gap that allowed regular users to move project contacts to projects they could not access (PR #1036; Thanks to [@adam-palmer1](https://github.com/adam-palmer1) for reporting)
+* Removed the `insert_evidence` and `insert_evidence_one` GraphQL mutations for the `user` and `manager` roles to prevent clients from supplying arbitrary evidence file paths (PR #1036; Thanks to [@adam-palmer1](https://github.com/adam-palmer1) for reporting)
   * File access and cleanup now validate that the path belongs to the evidence record’s report, including for existing records
 
 ## [7.3.9] - 16 December 2026
