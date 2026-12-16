@@ -1,4 +1,4 @@
-from django.db import connection
+from django.db import IntegrityError, connection, transaction
 from django.db.migrations.executor import MigrationExecutor
 from django.test import TransactionTestCase
 
@@ -23,7 +23,7 @@ class CanonicalDomainMigrationTests(TransactionTestCase):
         if self.after not in executor.loader.applied_migrations:
             for pk, original_name in getattr(self, "original_names", {}).items():
                 self.domains.filter(pk=pk).update(name=original_name)
-            executor.migrate([self.after])
+        executor.migrate(executor.loader.graph.leaf_nodes())
 
     def legacy_domain(self, name):
         domain = DomainFactory()
@@ -60,3 +60,36 @@ class CanonicalDomainMigrationTests(TransactionTestCase):
         self.assertEqual(list(domains.values()), domain_rows)
         self.assertEqual(list(histories.values()), history_rows)
         self.assertNotIn(self.after, MigrationExecutor(connection).loader.applied_migrations)
+
+
+class RequiredDomainStatusesMigrationTests(TransactionTestCase):
+    before = ("shepherd", "0055_canonicalize_domain_names")
+    after = ("shepherd", "0057_require_domain_statuses")
+
+    def test_fills_only_null_statuses_and_prevents_clearing_them(self):
+        executor = MigrationExecutor(connection)
+        self.addCleanup(lambda: MigrationExecutor(connection).migrate(executor.loader.graph.leaf_nodes()))
+        executor.migrate([self.before])
+        apps = executor.loader.project_state([self.before]).apps
+        domains = apps.get_model("shepherd", "Domain").objects
+        defaults = {}
+        for model, field, label in (
+            ("DomainStatus", "domain_status", "Available"),
+            ("HealthStatus", "health_status", "Healthy"),
+            ("WhoisStatus", "whois_status", "Enabled"),
+        ):
+            status, _ = apps.get_model("shepherd", model).objects.get_or_create(**{field: label})
+            defaults[f"{field}_id"] = status.pk
+
+        missing = DomainFactory()
+        existing = DomainFactory()
+        retained = {field: getattr(existing, field) for field in defaults}
+        domains.filter(pk=missing.pk).update(**dict.fromkeys(defaults))
+
+        MigrationExecutor(connection).migrate([self.after])
+
+        self.assertEqual(domains.filter(pk=missing.pk).values(*defaults).get(), defaults)
+        self.assertEqual(domains.filter(pk=existing.pk).values(*defaults).get(), retained)
+        for field in defaults:
+            with self.subTest(field=field), self.assertRaises(IntegrityError), transaction.atomic():
+                domains.filter(pk=missing.pk).update(**{field: None})

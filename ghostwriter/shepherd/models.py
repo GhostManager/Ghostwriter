@@ -213,21 +213,18 @@ class Domain(models.Model):
     whois_status = models.ForeignKey(
         "WhoisStatus",
         on_delete=models.PROTECT,
-        null=True,
         default=1,
         help_text="The domain's WHOIS privacy status - you want this to be Enabled with your registrar",
     )
     health_status = models.ForeignKey(
         "HealthStatus",
         on_delete=models.PROTECT,
-        null=True,
         default=1,
         help_text="The domain's current health status - set to Healthy if you are not sure and assumed the domain is ready to be used",
     )
     domain_status = models.ForeignKey(
         "DomainStatus",
         on_delete=models.PROTECT,
-        null=True,
         default=1,
         help_text="The domain's current status - set to Available in most cases, or set to Reserved if it should not be used yet",
     )
