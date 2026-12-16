@@ -91,6 +91,11 @@ select_permissions:
         - description
         - registrar
         - registrar_locked
+        - virustotal_burned
+        - virustotal_recovery
+        - virustotal_retry_after
+        - virustotal_review_revision
+        - virustotal_tags
         - reset_dns
         - vt_permalink
         - whois_status_id
