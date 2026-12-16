@@ -1785,6 +1785,71 @@ class WorkingContextTests(TestCase):
         self.assertTrue(working_report["working"])
         self.assertEqual(response.json()["active_report_id"], self.report.id)
 
+    def test_legacy_selection_survives_direct_logout_and_new_login(self):
+        self.manager.workspace_preferences = {
+            "version": WORKSPACE_PREFERENCES_VERSION,
+            "recent_reports": [self.other_report.pk],
+        }
+        self.manager.save(update_fields=["workspace_preferences"])
+        session = self.client_mgr.session
+        session["active_report"] = {"id": self.report.pk, "title": self.report.title}
+        session.save()
+
+        self.assertEqual(self.client_mgr.post(reverse("account_logout")).status_code, 302)
+        fresh = Client()
+        self.assertTrue(fresh.login(username=self.manager.username, password=PASSWORD))
+        self.assertEqual(fresh.get(self.catalog_uri).json()["active_report_id"], self.report.pk)
+        self.manager.refresh_from_db()
+        self.assertEqual(self.manager.workspace_preferences["working_report_id"], self.report.pk)
+        self.assertEqual(self.manager.workspace_preferences["recent_reports"], [self.other_report.pk])
+
+    def test_legacy_logout_preserves_a_newer_selection_from_another_session(self):
+        session = self.client_mgr.session
+        session["active_report"] = {"id": self.report.pk}
+        session.save()
+        other = Client()
+        other.force_login(self.manager)
+        other.post(reverse("reporting:ajax_activate_report", args=[self.other_report.pk]))
+
+        self.client_mgr.post(reverse("account_logout"))
+        self.manager.refresh_from_db()
+        self.assertEqual(self.manager.workspace_preferences["working_report_id"], self.other_report.pk)
+
+    def test_legacy_logout_does_not_remember_an_inaccessible_report(self):
+        session = self.client_auth.session
+        session["active_report"] = {"id": self.report.pk}
+        session.save()
+
+        self.client_auth.post(reverse("account_logout"))
+        self.user.refresh_from_db()
+        self.assertNotIn("working_report_id", self.user.workspace_preferences)
+
+    def test_existing_recent_selection_is_restored_without_a_session_selection(self):
+        self.manager.workspace_preferences = {
+            "version": WORKSPACE_PREFERENCES_VERSION,
+            "recent_reports": [self.report.id, self.other_report.id],
+        }
+        self.manager.save(update_fields=["workspace_preferences"])
+
+        response = self.client_mgr.get(reverse("home:dashboard"))
+        self.assertEqual(response.context["active_engagement"]["report"], self.report)
+
+    def test_inaccessible_or_deleted_selection_leaves_working_report_empty(self):
+        ProjectAssignmentFactory(project=self.other_report.project, operator=self.user)
+        missing_report_id = self.report.id + self.other_report.id + 1000
+        for report_id in [self.report.id, missing_report_id, None]:
+            with self.subTest(report_id=report_id):
+                self.user.workspace_preferences = {
+                    "version": WORKSPACE_PREFERENCES_VERSION,
+                    "working_report_id": report_id,
+                    "recent_reports": [self.other_report.id],
+                }
+                self.user.save(update_fields=["workspace_preferences"])
+
+                response = self.client_auth.get(reverse("home:dashboard"))
+                self.assertIsNone(response.context["active_engagement"])
+                self.assertIsNone(self.client_auth.get(self.catalog_uri).json()["active_report_id"])
+
     def test_user_can_toggle_visible_pinned_work(self):
         response = self.client_mgr.post(
             self.pin_uri, {"type": "report", "id": self.report.id}

@@ -6,16 +6,24 @@ import os
 
 # Django Imports
 from django.contrib.auth import get_user_model
+from django.contrib.auth.signals import user_logged_out
 from django.db.models.signals import post_delete, post_init, post_save
 from django.dispatch import receiver
 
 # Ghostwriter Libraries
 from ghostwriter.home.models import UserProfile
+from ghostwriter.home.working_context import get_working_report_id
 
 User = get_user_model()
 
 # Using __name__ resolves to ghostwriter.home.signals
 logger = logging.getLogger(__name__)
+
+
+@receiver(user_logged_out)
+def preserve_legacy_working_report(sender, request, user, **kwargs):
+    if user and request.session.get("active_report"):
+        get_working_report_id(request)
 
 
 @receiver(post_save, sender=User)

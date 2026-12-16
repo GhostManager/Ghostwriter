@@ -37,6 +37,7 @@ from tablib import Dataset
 # Ghostwriter Libraries
 from ghostwriter.api.utils import RoleBasedAccessControlMixin, verify_user_is_privileged
 from ghostwriter.commandcenter.models import ExtraFieldSpec
+from ghostwriter.home.working_context import get_working_report
 from ghostwriter.modules.custom_serializers import ExtraFieldsSpecSerializer
 from ghostwriter.modules.shared import add_content_disposition_header
 from ghostwriter.oplog.admin import OplogEntryResource
@@ -1128,13 +1129,8 @@ class OplogEvidenceCreate(RoleBasedAccessControlMixin, View):
     def get(self, request, *args, **kwargs):
         entry = self.get_entry()
         project = entry.oplog_id.project
-        active_report_id = None
-        try:
-            active = request.session.get("active_report") or {}
-            active_report_id = int(active.get("id", 0)) or None
-        except (TypeError, ValueError, AttributeError):
-            active_report_id = None
-        form = OplogEvidenceForm(project=project, active_report_id=active_report_id)
+        report = get_working_report(request)
+        form = OplogEvidenceForm(project=project, active_report_id=report.pk if report else None)
         form.helper.form_action = reverse(
             "oplog:oplog_entry_evidence_upload", kwargs={"pk": entry.pk}
         )

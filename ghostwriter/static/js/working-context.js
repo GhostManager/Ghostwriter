@@ -19,6 +19,7 @@
     let catalogRequest = null;
     let currentFilter = 'all';
     let pendingQuickAdd = null;
+    let pickerSelection = null;
 
     function createElement(tagName, className, text) {
       const element = document.createElement(tagName);
@@ -192,7 +193,6 @@
         useButton.appendChild(
           createElement('span', '', 'Working report')
         );
-        useButton.disabled = true;
       } else {
         appendIcon(useButton, 'fas fa-crosshairs');
         useButton.appendChild(createElement('span', '', 'Use report'));
@@ -544,17 +544,27 @@
         renderPinnedSidebar(catalog.pinned_items);
         renderCatalog();
       }
-
-      const modalInstance = bootstrap.Modal.getInstance(modal);
-      if (modalInstance) {
-        modalInstance.hide();
-      }
-      if (pendingQuickAdd) {
-        const action = pendingQuickAdd;
-        pendingQuickAdd = null;
-        performQuickAdd(action, reportId);
-      }
     }
+
+    modal.addEventListener('ghostwriter:working-report-selection', function (event) {
+      const {reportId, request} = event.detail;
+      pickerSelection = request;
+      request.done(function (data) {
+        if (pickerSelection !== request || data.result !== 'success') {
+          return;
+        }
+        const action = pendingQuickAdd;
+        bootstrap.Modal.getInstance(modal).hide();
+        if (action) {
+          performQuickAdd(action, reportId);
+        }
+      });
+    });
+
+    modal.addEventListener('hide.bs.modal', function () {
+      pickerSelection = null;
+      pendingQuickAdd = null;
+    });
 
     modal.addEventListener('show.bs.modal', function (event) {
       const launcher = event.relatedTarget;
@@ -613,10 +623,6 @@
 
     document.addEventListener(
       'ghostwriter:working-report-changed',
-      handleWorkingReportChanged
-    );
-    document.addEventListener(
-      'ghostwriter:working-report-confirmed',
       handleWorkingReportChanged
     );
 

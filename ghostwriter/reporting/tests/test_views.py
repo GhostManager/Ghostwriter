@@ -65,6 +65,7 @@ from ghostwriter.factories import (
     SeverityFactory,
     UserFactory,
 )
+from ghostwriter.home.working_context import set_working_report
 from ghostwriter.modules.custom_serializers import ReportDataSerializer
 from ghostwriter.modules.exceptions import InvalidFilterValue
 from ghostwriter.modules.reportwriter import prepare_jinja2_env
@@ -821,6 +822,14 @@ class AssignFindingTests(TestCase):
     def test_view_requires_login(self):
         response = self.client.post(self.uri)
         self.assertEqual(response.status_code, 302)
+
+    def test_quick_add_uses_saved_working_report(self):
+        set_working_report(self.mgr_user, self.report.pk)
+
+        response = self.client_mgr.post(self.uri)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(ReportFindingLink.objects.filter(report=self.report, title=self.finding.title).exists())
 
     def test_view_response_with_session_vars_with_permissions(self):
         self.session = self.client_auth.session
@@ -2498,15 +2507,7 @@ class ReportCreateViewTests(TestCase):
         self.project.complete = False
         self.project.save()
 
-    def test_updating_report_does_not_change_working_report(self):
-        # Editing a report is not an intentional working-context change.
-        self.session = self.client_mgr.session
-        self.session["active_report"] = {}
-        self.session["active_report"]["id"] = ""
-        self.session["active_report"]["title"] = ""
-        self.session.save()
-
-        # Send POST to delete and check if session vars are set
+    def test_creating_report_sets_working_report(self):
         response = self.client_mgr.post(
             self.uri,
             {
@@ -2521,11 +2522,8 @@ class ReportCreateViewTests(TestCase):
         new_report = self.Report.objects.get(title="New Report Title")
         success_uri = reverse("reporting:report_detail", kwargs={"pk": new_report.pk})
         self.assertRedirects(response, success_uri)
-        self.session = self.client_mgr.session
-        self.assertEqual(
-            self.session["active_report"],
-            {"id": new_report.pk, "title": f"{new_report.title}"},
-        )
+        self.mgr_user.refresh_from_db()
+        self.assertEqual(self.mgr_user.workspace_preferences["working_report_id"], new_report.pk)
 
     def test_form_with_invalid_project(self):
         response = self.client_mgr.get(self.bad_project_uri)
@@ -2601,15 +2599,9 @@ class ReportUpdateViewTests(TestCase):
             reverse("reporting:report_detail", kwargs={"pk": self.report.pk}),
         )
 
-    def test_get_success_url_with_session_vars(self):
-        # Set up session variables to be clear
-        self.session = self.client_mgr.session
-        self.session["active_report"] = {}
-        self.session["active_report"]["id"] = ""
-        self.session["active_report"]["title"] = ""
-        self.session.save()
-
-        # Send POST to delete and check if session vars are set
+    def test_updating_report_preserves_working_report(self):
+        working_report = ReportFactory(project=self.report.project)
+        set_working_report(self.mgr_user, working_report.pk)
         response = self.client_mgr.post(
             self.uri,
             {
@@ -2620,11 +2612,8 @@ class ReportUpdateViewTests(TestCase):
             },
         )
         self.assertRedirects(response, self.success_uri)
-        self.session = self.client_mgr.session
-        self.assertEqual(
-            self.session["active_report"],
-            {"id": "", "title": ""},
-        )
+        self.mgr_user.refresh_from_db()
+        self.assertEqual(self.mgr_user.workspace_preferences["working_report_id"], working_report.pk)
 
 
 class ReportDeleteViewTests(TestCase):
@@ -2692,21 +2681,11 @@ class ReportDeleteViewTests(TestCase):
         self.assertEqual(response.context["object_to_be_deleted"], self.report.title)
 
     def test_get_success_url(self):
-        # Set session variables to "activate" target report object
-        self.session = self.client_mgr.session
-        self.session["active_report"] = {}
-        self.session["active_report"]["id"] = self.delete_report.id
-        self.session["active_report"]["title"] = self.delete_report.title
-        self.session.save()
-
-        # Send POST to delete and check if session is now cleared
+        set_working_report(self.mgr_user, self.delete_report.pk)
         response = self.client_mgr.post(self.delete_uri)
-        self.session = self.client_mgr.session
         self.assertRedirects(response, self.success_uri)
-        self.assertEqual(
-            self.session["active_report"],
-            {"id": "", "title": ""},
-        )
+        self.mgr_user.refresh_from_db()
+        self.assertIsNone(self.mgr_user.workspace_preferences["working_report_id"])
 
 
 class ReportActivateViewTests(TestCase):
@@ -2732,14 +2711,23 @@ class ReportActivateViewTests(TestCase):
             self.client_mgr.login(username=self.mgr_user.username, password=PASSWORD)
         )
 
-    def test_view_uri_sets_sessions_variables(self):
+    def test_view_persists_working_report_for_a_new_login(self):
         response = self.client_mgr.post(self.uri)
         self.assertEqual(response.status_code, 200)
-        self.session = self.client_mgr.session
+        self.mgr_user.refresh_from_db()
+        self.assertEqual(self.mgr_user.workspace_preferences["working_report_id"], self.report.id)
+
+        self.client_mgr.logout()
+        new_client = Client()
+        self.assertTrue(new_client.login(username=self.mgr_user.username, password=PASSWORD))
+        response = new_client.get(reverse("home:dashboard"))
+        self.assertEqual(response.context["active_engagement"]["report"], self.report)
         self.assertEqual(
-            self.session["active_report"],
-            {"id": self.report.id, "title": self.report.title},
+            new_client.get(reverse("home:working_context_catalog")).json()["active_report_id"],
+            self.report.id,
         )
+        response = self.client_auth.get(reverse("home:dashboard"))
+        self.assertIsNone(response.context["active_engagement"])
 
     def test_view_returns_active_engagement_context(self):
         response = self.client_mgr.post(self.uri)

@@ -44,6 +44,7 @@ from ghostwriter.home.working_context import (
     PINNABLE_WORK_TYPES,
     build_working_context_catalog,
     get_pinned_work,
+    get_working_report,
     toggle_pinned_work,
 )
 from ghostwriter.reporting.models import Report, ReportFindingLink, ReportObservationLink
@@ -141,12 +142,9 @@ def build_dashboard_calendar_events(user):
 
 
 def _get_active_report_id(request):
-    """Return the working report ID stored in the legacy session key."""
-    active_report = request.session.get("active_report") or {}
-    try:
-        return int(active_report.get("id"))
-    except (TypeError, ValueError):
-        return None
+    """Return the ID of the user's editable working report."""
+    report = get_working_report(request)
+    return report.pk if report else None
 
 
 def _normalize_severity_color(value):
