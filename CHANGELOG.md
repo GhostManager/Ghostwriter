@@ -9,32 +9,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-* Added the `saveDomain` GraphQL mutation to create or rename domains
+* Added the `saveDomain` GraphQL mutation to create or rename domains (PR #1034)
   * It accepts Unicode and Punycode names and stores them in canonical lowercase ASCII, using Punycode for internationalized labels
-* Added the `domainByName` GraphQL query for exact lookups by Unicode or Punycode
+* Added the `domainByName` GraphQL query for exact lookups by Unicode or Punycode (PR #1034)
   * Equivalent spellings resolve to the same record under the caller's existing read permissions, including for scoped service tokens
   * The query returns the canonical name
-
-* Added a **Locked** indicator for domains locked by Namecheap
+* Added a **Locked** indicator for domains locked by Namecheap (PR #1027)
   * Checked-out domains show **Checked Out** alongside **Locked** in the library and domain details
   * A registrar lock blocks checkout in the UI and GraphQL. After the registrar unlocks the domain, operators can clear the recorded lock in Edit Domain or through GraphQL without waiting for a sync
   * VirusTotal can still check the domain and restore eligible health to **Healthy** while it is locked
-* Added health explanations for **Questionable** domains, VirusTotal burn attribution, and an **Allow VirusTotal recovery** checkbox
+* Added health explanations for **Questionable** domains, VirusTotal burn attribution, and an **Allow VirusTotal recovery** checkbox (PR #1027)
   * Recovery defaults on for new VirusTotal updates and off for manual health decisions, with an operator override
 
 ### Changed
 
-* **Breaking GraphQL change.** Clients using the `user` or `manager` role must switch from `insert_domain` to `saveDomain` for domain creation
+* **Breaking GraphQL change.** Clients using the `user` or `manager` role must switch from `insert_domain` to `saveDomain` for domain creation (PR #1034)
   * Use `saveDomain` to rename domains as well, since generated updates no longer accept the `name` field for those roles
 * Domain status fields no longer allow `null` values as this was unintended
   * Existing domains with `null` status values will migrate to the defaults
-
 * Separated domain health and registration from inventory status
   * Inventory now uses **Available**, **Reserved**, and **Unavailable**
-  * Expired registrations block checkout and are hidden by default in the Domain Library.
+  * Expired registrations block checkout and are hidden by default in the Domain Library
 * VirusTotal records tags such as `dga` for reference and uses malicious scanner verdicts and blocklisted vendor categories to identify burned domains
   * It rechecks active burned domains and can restore rehabilitated domains after a clean report
-  * Missing or inconclusive reports preserve existing health status. After a 404, scheduled and individual checks wait seven days before requesting the report again.
+  * Missing or inconclusive reports preserve existing health status
+  * After a 404, scheduled and individual checks wait seven days before requesting the report again
 
 ### Fixed
 
