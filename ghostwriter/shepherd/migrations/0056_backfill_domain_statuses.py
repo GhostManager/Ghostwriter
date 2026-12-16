@@ -11,7 +11,7 @@ def backfill_domain_statuses(apps, schema_editor):
         missing = domains.filter(**{f"{field}__isnull": True})
         if missing.exists():
             statuses = apps.get_model("shepherd", model).objects.using(schema_editor.connection.alias)
-            status = statuses.get(**{field: label})
+            status, _ = statuses.get_or_create(**{field: label})
             missing.update(**{f"{field}_id": status.pk})
 
 
