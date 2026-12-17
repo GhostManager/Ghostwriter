@@ -407,10 +407,6 @@
     .node-evidence.ProseMirror-selectednode .richtext-evidence {
         color: #fff;
         background-color: #88c;
-
-        pre.richtext-evidence-text {
-            color: #222;
-        }
     }
     .node-evidence.ProseMirror-selectednode
         .richtext-evidence
@@ -479,7 +475,7 @@
         pre.richtext-evidence-text {
             border: 1px solid var(--gw-border, #aaa);
             background-color: var(--gw-surface, #fafafa);
-            color: inherit;
+            color: var(--gw-text-strong, var(--main-txt-color, #202428));
             border-radius: 0.5rem;
             padding: 0.5rem 1rem;
             margin-top: 0.5rem;
@@ -492,6 +488,10 @@
             font-size: 0.85em;
             max-height: 300px;
             overflow-y: auto;
+
+            code {
+                color: inherit;
+            }
         }
     }
 
