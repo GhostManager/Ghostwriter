@@ -39,8 +39,11 @@ async function renderWritingPane(page: Page, theme = "light") {
                         <div class="form-group col-md-12 report-field-form-group">
                             <div class="collab-editor">
                                 <div class="control-group"><button>Bold</button></div>
-                                <div class="collab-editor-content">
-                                    <div class="tiptap ProseMirror" contenteditable="true"><p>Short narrative.</p></div>
+                                <div class="collab-editor-workspace">
+                                    <div class="gw-comments-pane-slot"></div>
+                                    <div class="collab-editor-content">
+                                        <div class="tiptap ProseMirror" contenteditable="true"><p>Short narrative.</p></div>
+                                    </div>
                                 </div>
                             </div>
                         </div>
@@ -116,6 +119,22 @@ test.describe("report field writing pane", () => {
         expect((await toolbar.boundingBox())!.y).toBeGreaterThanOrEqual(
             help.y + help.height
         );
+        await page.locator(".gw-comments-pane-slot").evaluate((slot) => {
+            slot.innerHTML = `<aside class="gw-comments-pane">
+                <div class="gw-comments-pane-header"><h2>Comments</h2></div>
+                <div class="gw-comments-pane-list">${"<article>Thread</article>".repeat(60)}</div>
+            </aside>`;
+        });
+        const comments = page.locator(".gw-comments-pane");
+        const editor = page.locator(".collab-editor-content");
+        const commentsBox = (await comments.boundingBox())!;
+        const editorBox = (await editor.boundingBox())!;
+        expect(commentsBox.x).toBeGreaterThanOrEqual(
+            editorBox.x + editorBox.width - 1
+        );
+        expect(commentsBox.y + commentsBox.height).toBeLessThanOrEqual(
+            editorBox.y + editorBox.height + 1
+        );
         await page.locator(".collab-editor-content").evaluate((content) => {
             content.scrollTop = content.scrollHeight;
         });
@@ -125,6 +144,12 @@ test.describe("report field writing pane", () => {
                 .locator(".collab-editor-content")
                 .evaluate((content) => content.scrollTop)
         ).toBeGreaterThan(0);
+        await expect(comments).toBeInViewport();
+        expect(
+            await page
+                .locator(".gw-comments-pane-list")
+                .evaluate((list) => list.scrollTop)
+        ).toBe(0);
         expect((await toolbar.boundingBox())!.y).toBe(before.y);
         await expect(toolbar).toBeInViewport();
         expect(

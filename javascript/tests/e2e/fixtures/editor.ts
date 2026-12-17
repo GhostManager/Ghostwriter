@@ -77,6 +77,12 @@ export async function renderEditor(
         });
     });
     await page.goto("http://ghostwriter.test/");
+    await page.addScriptTag({
+        path: path.join(
+            staticRoot,
+            "vendor/bootstrap/5.3.8/js/bootstrap.bundle.min.js"
+        ),
+    });
     for (const stylesheet of [
         "vendor/bootstrap/5.3.8/css/bootstrap.min.css",
         "css/base_styles.css",
