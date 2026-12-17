@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   * VirusTotal can still check the domain and restore eligible health to **Healthy** while it is locked
 * Added health explanations for **Questionable** domains, VirusTotal burn attribution, and an **Allow VirusTotal recovery** checkbox (PR #1027)
   * Recovery defaults on for new VirusTotal updates and off for manual health decisions, with an operator override
+* Added support for commenting on evidence and caption objects in the collaborative editor
+* Added a new _Comments_ button on the collaborative editor to open previews of all comment threads in a sidebar
+  * Defaults to showing unresolved threads
+  * Includes options to show resolved threads, jump to the thread, and open the thread directly from the sidebar
 
 ### Changed
 
