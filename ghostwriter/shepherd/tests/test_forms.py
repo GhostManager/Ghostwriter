@@ -162,6 +162,21 @@ class CheckoutFormTests(TestCase):
         self.assertEqual(len(errors), 1)
         self.assertEqual(errors[0].code, "invalid")
 
+    def test_new_checkout_cannot_end_in_the_past(self):
+        checkout = HistoryFactory(
+            client=self.project.client,
+            project=self.project,
+            domain=self.domain,
+            start_date=date.today() - timedelta(days=2),
+            end_date=date.today() - timedelta(days=1),
+        )
+        form = self.form_data(**checkout.__dict__, user=self.user)
+        self.assertEqual(form["end_date"].errors, ["A new domain checkout cannot end in the past."])
+
+        checkout.end_date = date.today()
+        form = self.form_data(**checkout.__dict__, user=self.user)
+        self.assertTrue(form.is_valid())
+
     def test_unavailable_domain(self):
         checkout = HistoryFactory(
             client=self.project.client,
@@ -183,12 +198,14 @@ class CheckoutFormTests(TestCase):
         self.assertEqual(len(errors), 1)
         self.assertEqual(errors[0].code, "expired")
 
-        # A domain with an expiration date in the past that is set to auto-renew should pass validation
+        # An overdue recorded date blocks checkout even with auto-renew enabled.
         checkout = HistoryFactory(
             client=self.project.client, project=self.project, domain=self.auto_renew_expired_domain
         )
         form = self.form_data(**checkout.__dict__, user=self.user)
-        self.assertTrue(form.is_valid())
+        errors = form["domain"].errors.as_data()
+        self.assertEqual(len(errors), 1)
+        self.assertEqual(errors[0].code, "expired")
 
         # A domain flagged as expired should fail validation even with a good expiration date
         checkout = HistoryFactory(client=self.project.client, project=self.project, domain=self.set_expired_domain)
