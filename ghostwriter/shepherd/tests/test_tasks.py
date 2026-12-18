@@ -788,6 +788,30 @@ class DomainHealthTaskTests(TestCase):
         other.refresh_from_db()
         self.assertEqual(other.virustotal_review_revision, 1)
 
+    @patch("ghostwriter.shepherd.tasks.namecheap_reset_dns")
+    def test_release_skips_invalid_dates_and_continues(self, reset_dns):
+        unavailable = DomainStatusFactory(domain_status="Unavailable")
+        NamecheapConfigurationFactory(enable=True)
+        Domain.objects.filter(pk=self.domain.pk).update(
+            domain_status=unavailable, expiration=self.domain.creation - timedelta(days=1),
+            reset_dns=True, registrar="Namecheap",
+        )
+        valid = DomainFactory(domain_status=unavailable)
+        for dry_run in (True, False):
+            with self.subTest(dry_run=dry_run), patch("ghostwriter.shepherd.tasks.logger.warning") as warning:
+                result = release_domains(no_action=dry_run)
+                reason = result["errors"][self.domain.name]
+                self.assertIn("expiration date", reason)
+                warning.assert_called_once_with(
+                    "Skipping domain %s (id=%s) during release: %s", self.domain.name, self.domain.pk, reason
+                )
+                self.assertEqual(result[valid.pk]["change"], "no action" if dry_run else "released")
+                self.domain.refresh_from_db()
+                valid.refresh_from_db()
+                self.assertEqual(self.domain.domain_status, unavailable)
+                self.assertEqual(valid.domain_status.domain_status, "Unavailable" if dry_run else "Available")
+        reset_dns.assert_not_called()
+
     def test_old_checkout_date_does_not_extend_newer_booking(self):
         unavailable = DomainStatusFactory(domain_status="Unavailable")
         self.domain.domain_status = unavailable

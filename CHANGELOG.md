@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-* Added the `saveDomain` GraphQL mutation to create or rename domains (PR #1034)
+* Added the `saveDomain` GraphQL mutation to create or update domains (PR #1034)
   * It accepts Unicode and Punycode names and stores them in canonical lowercase ASCII, using Punycode for internationalized labels
 * Added the `domainByName` GraphQL query for exact lookups by Unicode or Punycode (PR #1034)
   * Equivalent spellings resolve to the same record under the caller's existing read permissions, including for scoped service tokens
@@ -29,8 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * **Breaking GraphQL change.** Clients using the `user` or `manager` role must use `uploadEvidence` in place of `insert_evidence` and `insert_evidence_one`
   * Evidence updates for these roles can no longer change `reportId` on evidence records
-* **Breaking GraphQL change.** Clients using the `user` or `manager` role must switch from `insert_domain` to `saveDomain` for domain creation (PR #1034)
-  * Use `saveDomain` to rename domains as well, since generated updates no longer accept the `name` field for those roles
+* **Breaking GraphQL change.** Clients using the `user` or `manager` role must switch from generated domain insert and update mutations to `saveDomain` (PR #1034)
+  * Pass `domainId` for a partial update. Bulk edits require one action per domain.
 * Domain status fields no longer allow `null` values as this was unintended
   * Existing domains with `null` status values will migrate to the defaults
 * Separated domain health and registration from inventory status
@@ -43,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+* Scheduled domain releases now log and skip domains whose expiration date precedes their purchase date so other releases can proceed.
 * Users can no longer change the domain when editing a checkout through GraphQL
 
 ### Security

@@ -1393,6 +1393,7 @@ class GraphqlSaveDomain(JwtRequiredMixin, HasuraActionView):
         "healthStatusId": "health_status_id",
         "lastHealthCheck": "last_health_check",
         "registrar": "registrar",
+        "registrarLocked": "registrar_locked",
         "resetDns": "reset_dns",
         "whoisStatusId": "whois_status_id",
     }
@@ -1405,6 +1406,8 @@ class GraphqlSaveDomain(JwtRequiredMixin, HasuraActionView):
         values = self.input["domain"]
         domain_id = self.input.get("domainId")
         allowed_fields = set(self.fields)
+        if domain_id is None:
+            allowed_fields.remove("registrarLocked")
         if domain_id is not None or role == "manager":
             allowed_fields.remove("lastHealthCheck")
         if domain_id is None and role == "manager":
@@ -1414,7 +1417,7 @@ class GraphqlSaveDomain(JwtRequiredMixin, HasuraActionView):
                 utils.generate_hasura_error_payload("Invalid domain fields", "InvalidRequestBody"), status=400
             )
 
-        for field in ("registrar", "description", "burnedExplanation"):
+        for field in ("registrar", "description", "burnedExplanation", "registrarLocked"):
             if field in values and values[field] is None:
                 return JsonResponse(
                     utils.generate_hasura_error_payload(f"{field} cannot be null.", "InvalidDomain"), status=400

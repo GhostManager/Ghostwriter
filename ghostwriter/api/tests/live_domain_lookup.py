@@ -41,6 +41,11 @@ class LiveDomainLookupTests(unittest.TestCase):
                 {"d": fields, "id": pk},
             )
 
+        schema = query("{__schema{mutationType{fields{name}}}}", {})
+        mutations = {field["name"] for field in schema["data"]["__schema"]["mutationType"]["fields"]}
+        self.assertIn("saveDomain", mutations)
+        self.assertTrue(mutations.isdisjoint({"update_domain", "update_domain_by_pk", "update_domain_many"}))
+
         rejected = query(
             "mutation($d:DomainWriteInput!){saveDomain(domain:$d){id}}",
             {"d": {"name": "rejected." + suffix, "vtPermalink": "https://example.com"}},

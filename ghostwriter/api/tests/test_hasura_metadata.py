@@ -946,8 +946,7 @@ class HasuraMetadataUserRoleTests(SimpleTestCase):
         domains = load_yaml(HASURA_TABLE_DIR / "public_shepherd_domain.yaml")
         for role in ("manager", "user"):
             self.assertIsNone(get_role_permission(domains, role, "insert_permissions"))
-            update = get_role_permission(domains, role, "update_permissions")
-            self.assertNotIn("name", update["permission"]["columns"])
+            self.assertIsNone(get_role_permission(domains, role, "update_permissions"))
 
         expected_checks = {
             "public_shepherd_staticserver.yaml": {

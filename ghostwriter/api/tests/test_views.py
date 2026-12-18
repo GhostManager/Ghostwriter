@@ -3114,6 +3114,22 @@ class GraphqlSaveDomainTests(TestCase):
         existing.refresh_from_db()
         self.assertEqual((existing.creation, existing.expiration), (date(2025, 1, 1), date(2026, 1, 1)))
 
+    def test_update_registrar_lock(self):
+        domain = DomainFactory()
+        for role, locked in (("user", True), ("manager", False)):
+            with self.subTest(role=role):
+                _, token = generate_user_jwt(UserFactory(role=role))
+                response = self.client.post(
+                    reverse("api:graphql_save_domain"),
+                    {"input": {"domainId": domain.pk, "domain": {"registrarLocked": locked}}},
+                    content_type="application/json",
+                    HTTP_HASURA_ACTION_SECRET=ACTION_SECRET,
+                    HTTP_AUTHORIZATION=f"Bearer {token}",
+                )
+                self.assertEqual(response.status_code, 200, response.content)
+                domain.refresh_from_db()
+                self.assertEqual(domain.registrar_locked, locked)
+
     def test_checkout_blocks_inventory_changes_but_allows_other_edits(self):
         user = UserFactory(role="user")
         _, token = generate_user_jwt(user)

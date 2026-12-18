@@ -111,49 +111,6 @@ select_permissions:
     permission:
       columns: '*'
       filter: {}
-update_permissions:
-  - role: manager
-    permission:
-      columns:
-        - auto_renew
-        - burned_explanation
-        - categorization
-        - creation
-        - dns
-        - domain_status_id
-        - expiration
-        - expired
-        - extra_fields
-        - health_status_id
-        - description
-        - registrar
-        - registrar_locked
-        - reset_dns
-        - vt_permalink
-        - whois_status_id
-      filter: {}
-      check: {}
-  - role: user
-    permission:
-      columns:
-        - auto_renew
-        - burned_explanation
-        - categorization
-        - creation
-        - dns
-        - domain_status_id
-        - expiration
-        - expired
-        - extra_fields
-        - health_status_id
-        - description
-        - registrar
-        - registrar_locked
-        - reset_dns
-        - vt_permalink
-        - whois_status_id
-      filter: {}
-      check: {}
 event_triggers:
   - name: CleanDomainName
     definition:

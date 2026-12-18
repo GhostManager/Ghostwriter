@@ -360,6 +360,7 @@ input DomainWriteInput {
   healthStatusId: Int
   lastHealthCheck: date
   registrar: String
+  registrarLocked: Boolean
   resetDns: Boolean
   whoisStatusId: Int
 }

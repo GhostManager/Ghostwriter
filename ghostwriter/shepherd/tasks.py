@@ -206,6 +206,13 @@ def release_domains(no_action=False):
             domain = unavailable.select_for_update(of=("self",)).filter(pk=domain_id).first()
             if domain is None:
                 continue
+            try:
+                domain.validate_registration_dates()
+            except ValidationError as error:
+                reason = " ".join(error.messages)
+                domain_updates["errors"][domain.name] = reason
+                logger.warning("Skipping domain %s (id=%s) during release: %s", domain.name, domain.pk, reason)
+                continue
             checkout = domain.latest_checkout()
             release_date = checkout.end_date if checkout else None
             if release_date and release_date >= today:
