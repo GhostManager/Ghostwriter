@@ -747,6 +747,16 @@ class ServerCheckoutFormTests(TestCase):
             user=user,
         )
 
+    def test_edit_preserves_original_server(self):
+        checkout = ServerHistoryFactory(client=self.project.client, project=self.project, server=self.server)
+        data = self.form_data(**checkout.__dict__, user=self.user).data
+        data["server"] = StaticServerFactory().pk
+        form = ServerCheckoutForm(user=self.user, data=data, instance=checkout)
+        self.assertTrue(form.is_valid(), form.errors)
+        form.save()
+        checkout.refresh_from_db()
+        self.assertEqual(checkout.server_id, self.server.pk)
+
     def test_valid_data(self):
         checkout = ServerHistoryFactory(client=self.project.client, project=self.project, server=self.server)
         form = self.form_data(**checkout.__dict__, user=self.other_user)

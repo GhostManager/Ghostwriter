@@ -885,6 +885,13 @@ class HasuraMetadataUserRoleTests(SimpleTestCase):
             with self.subTest(role=role):
                 self.assertIsNone(get_role_permission(table, role, "insert_permissions"))
 
+    def test_server_checkout_updates_preserve_server(self):
+        table = load_yaml(HASURA_TABLE_DIR / "public_shepherd_serverhistory.yaml")
+        for role in ("user", "manager"):
+            with self.subTest(role=role):
+                update = get_role_permission(table, role, "update_permissions")["permission"]
+                self.assertNotIn("server_id", update["columns"])
+
     def test_evidence_mutations_cannot_write_or_reassign_uploads(self):
         table = load_yaml(HASURA_TABLE_DIR / "public_reporting_evidence.yaml")
         self.assertFalse(table.get("insert_permissions"))

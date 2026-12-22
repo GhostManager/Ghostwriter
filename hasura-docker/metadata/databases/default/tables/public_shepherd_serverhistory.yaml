@@ -105,7 +105,6 @@ update_permissions:
         - end_date
         - description
         - project_id
-        - server_id
         - server_role_id
         - start_date
       filter:
@@ -120,7 +119,6 @@ update_permissions:
         - end_date
         - description
         - project_id
-        - server_id
         - server_role_id
         - start_date
       filter:

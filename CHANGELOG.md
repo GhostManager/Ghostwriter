@@ -50,7 +50,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 * Scheduled domain releases now log and skip domains whose expiration date precedes their purchase date so other releases can proceed.
-* Users can no longer change the domain when editing a checkout through GraphQL
+* Domain and static server checkout edits preserve the original asset in the web forms and GraphQL
+* Simultaneous static server checkouts reserve the server once. Releasing or deleting an older checkout preserves the current reservation.
 
 ### Security
 

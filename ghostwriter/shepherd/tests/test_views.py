@@ -2351,6 +2351,9 @@ class ServerReleaseViewTests(TestCase):
 
         cls.start_date = date.today() - timedelta(days=10)
         cls.end_date = date.today() + timedelta(days=20)
+        cls.other_user_checkout = ServerHistoryFactory(
+            server=cls.server, start_date=cls.start_date, end_date=cls.end_date
+        )
         cls.checkout = ServerHistoryFactory(
             server=cls.server,
             operator=cls.user,
@@ -2358,9 +2361,6 @@ class ServerReleaseViewTests(TestCase):
             end_date=cls.end_date,
         )
         ProjectAssignmentFactory(project=cls.checkout.project, operator=cls.user)
-        cls.other_user_checkout = ServerHistoryFactory(
-            server=cls.server, start_date=cls.start_date, end_date=cls.end_date
-        )
 
         cls.uri = reverse("shepherd:ajax_server_release", kwargs={"pk": cls.checkout.id})
         cls.failure_uri = reverse("shepherd:ajax_server_release", kwargs={"pk": cls.other_user_checkout.id})
@@ -2393,6 +2393,15 @@ class ServerReleaseViewTests(TestCase):
     def test_view_requires_login(self):
         response = self.client.post(self.uri)
         self.assertEqual(response.status_code, 302)
+
+    def test_superseded_checkout_cannot_release_server(self):
+        ServerHistoryFactory(server=self.server, end_date=self.checkout.end_date)
+        response = self.client_auth.post(self.uri)
+        self.assertEqual(response.status_code, 409)
+        self.server.refresh_from_db()
+        self.checkout.refresh_from_db()
+        self.assertEqual(self.server.server_status, self.unavailable_status)
+        self.assertEqual(self.checkout.end_date, self.end_date)
 
     def test_server_release_failure(self):
         response = self.client_auth.post(self.failure_uri)

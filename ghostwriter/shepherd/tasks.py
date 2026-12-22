@@ -277,12 +277,12 @@ def release_servers(no_action=False):
         slack_channel = None
 
         # Get the latest project checkout for the server
-        try:
-            project_queryset = ServerHistory.objects.filter(server__ip_address=server.ip_address).latest("end_date")
-            release_date = project_queryset.end_date
+        checkout = server.latest_checkout()
+        if checkout:
+            release_date = checkout.end_date
             warning_date = release_date - timedelta(1)
-            if project_queryset.project.slack_channel:
-                slack_channel = project_queryset.project.slack_channel
+            if checkout.project.slack_channel:
+                slack_channel = checkout.project.slack_channel
             # Check if date is before or is the end date
             if date.today() <= release_date:
                 release_me = False
@@ -299,7 +299,7 @@ def release_servers(no_action=False):
                             "Attempt to send a Slack notification returned an error: %s",
                             err,
                         )
-        except ServerHistory.DoesNotExist:
+        else:
             logger.warning(
                 "The server %s has no project history, so releasing it",
                 server.ip_address,

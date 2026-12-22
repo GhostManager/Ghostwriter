@@ -2042,6 +2042,58 @@ class HasuraCheckoutTests(TestCase):
         self.assertJSONEqual(force_str(response.content), result)
 
 
+class ConcurrentServerCheckoutTests(TransactionTestCase):
+    def test_web_and_graphql_cannot_reserve_the_same_server(self):
+        user = UserFactory()
+        project = ProjectFactory()
+        ProjectAssignmentFactory(operator=user, project=project)
+        server = StaticServerFactory()
+        unavailable, _ = ServerStatusFactory._meta.model.objects.get_or_create(server_status="Unavailable")
+        role = ServerRoleFactory()
+        activity = ActivityTypeFactory()
+        today = date.today()
+        web_client = Client()
+        web_client.force_login(user)
+        _, token = generate_user_jwt(user)
+        barrier = Barrier(2, timeout=10)
+
+        def synchronize_checkout(execute, sql, params, many, context):
+            if "FOR UPDATE" in sql and '"shepherd_staticserver"' in sql:
+                barrier.wait()
+            return execute(sql, params, many, context)
+
+        def submit(web):
+            try:
+                with connection.execute_wrapper(synchronize_checkout):
+                    if web:
+                        response = web_client.post(
+                            reverse("shepherd:server_history_create", args=[server.pk]),
+                            {"client": project.client_id, "project": project.pk, "server": server.pk,
+                             "activity_type": activity.pk, "server_role": role.pk,
+                             "start_date": today, "end_date": today},
+                        )
+                    else:
+                        response = Client().post(
+                            reverse("api:graphql_checkout_server"),
+                            {"input": {"projectId": project.pk, "serverId": server.pk,
+                                       "activityTypeId": activity.pk, "serverRoleId": role.pk,
+                                       "startDate": today, "endDate": today}},
+                            content_type="application/json",
+                            HTTP_HASURA_ACTION_SECRET=ACTION_SECRET,
+                            HTTP_AUTHORIZATION=f"Bearer {token}",
+                        )
+                    return response.status_code
+            finally:
+                connection.close()
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            web_status, api_status = executor.map(submit, (True, False))
+        self.assertIn((web_status, api_status), [(302, 400), (200, 200)])
+        self.assertEqual(server.serverhistory_set.count(), 1)
+        server.refresh_from_db()
+        self.assertEqual(server.server_status, unavailable)
+
+
 class CheckoutDeleteViewTests(TestCase):
     """
     Collection of tests for ``CheckoutDeleteView`` class and related
@@ -2104,6 +2156,16 @@ class CheckoutDeleteViewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.domain.refresh_from_db()
         self.assertEqual(self.domain.domain_status, self.domain_available)
+
+    def test_deleting_older_server_history_preserves_current_checkout(self):
+        for offset in (0, 1):
+            with self.subTest(days=offset):
+                server = StaticServerFactory(server_status=self.server_unavailable)
+                older = ServerHistoryFactory(server=server, end_date=date.today() + timedelta(days=offset))
+                ServerHistoryFactory(server=server, end_date=date.today())
+                older.delete()
+                server.refresh_from_db()
+                self.assertEqual(server.server_status, self.server_unavailable)
 
     def test_deleting_server_checkout(self):
         _, token = generate_user_jwt(self.user)

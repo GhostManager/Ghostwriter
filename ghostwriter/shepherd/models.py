@@ -581,6 +581,10 @@ class StaticServer(models.Model):
     def get_absolute_url(self):
         return reverse("shepherd:server_detail", args=[str(self.id)])
 
+    def latest_checkout(self):
+        """Return the most recently created checkout, regardless of edited dates."""
+        return self.serverhistory_set.order_by("-pk").first()
+
     def __str__(self):
         return f"{self.ip_address} ({self.name}) [{self.server_provider}]"
 

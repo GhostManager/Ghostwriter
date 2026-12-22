@@ -299,15 +299,16 @@ class ServerRelease(RoleBasedAccessControlMixin, SingleObjectMixin, View):
             data={"result": "error", "message": "You do not have permission to release this server."}
         )
 
+    @transaction.atomic
     def post(self, *args, **kwargs):
         obj = self.get_object()
-        # Reset server status to ``Available`` and commit the change
-        server_instance = StaticServer.objects.get(pk=obj.server.id)
-        server_instance.server_status = ServerStatus.objects.get(server_status="Available")
-        server_instance.save()
-        # Set the release date to now so historical record is accurate
+        server = StaticServer.objects.select_for_update().get(pk=obj.server_id)
+        if getattr(server.server_status, "server_status", None) != "Unavailable" or server.latest_checkout() != obj:
+            return JsonResponse({"result": "error", "message": "This is no longer the current checkout."}, status=409)
+        server.server_status = ServerStatus.objects.get(server_status="Available")
+        server.save(update_fields=["server_status"])
         obj.end_date = date.today()
-        obj.save()
+        obj.save(update_fields=["end_date"])
         data = {"result": "success", "message": "Server successfully released."}
         logger.info(
             "Released %s %s by request of %s",
@@ -604,7 +605,7 @@ def user_assets(request):
         server_status__server_status="Unavailable"
     )
     for server in unavailable_servers:
-        server_history = ServerHistory.objects.filter(server=server).order_by("end_date").last()
+        server_history = server.latest_checkout()
         if server_history:
             if server_history.operator == request.user:
                 servers.append(server_history)
@@ -1546,17 +1547,19 @@ class ServerHistoryCreate(RoleBasedAccessControlMixin, CreateView):
     def get_initial(self):
         return {"server": self.server}
 
+    @transaction.atomic
     def form_valid(self, form):
-        obj = form.save(commit=False)
-        obj.server = self.server
-        obj.operator = self.request.user
-        obj.save()
+        server = StaticServer.objects.select_for_update().get(pk=self.server.pk)
+        unavailable = ServerStatus.objects.get(server_status="Unavailable")
+        if server.server_status_id == unavailable.pk:
+            form.add_error("server", "This server is unavailable for checkout.")
+            return self.form_invalid(form)
 
-        # Update the server status and commit it
-        server_instance = get_object_or_404(StaticServer, pk=self.kwargs.get("pk"))
-        server_instance.last_used_by = self.request.user
-        server_instance.server_status = ServerStatus.objects.get(server_status="Unavailable")
-        server_instance.save()
+        form.instance.server = server
+        form.instance.operator = self.request.user
+        server.last_used_by = self.request.user
+        server.server_status = unavailable
+        server.save(update_fields=["last_used_by", "server_status"])
         return super().form_valid(form)
 
     def get_success_url(self):

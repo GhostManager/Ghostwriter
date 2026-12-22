@@ -535,10 +535,7 @@ class HasuraCheckoutView(JwtRequiredMixin, HasuraActionView):
             else:
                 object_id = self.input["serverId"]
             try:
-                objects = self.model.objects
-                if self.status_model == DomainStatus:
-                    objects = objects.select_for_update()
-                self.object = objects.get(id=object_id)
+                self.object = self.model.objects.select_for_update().get(id=object_id)
             except (Domain.DoesNotExist, StaticServer.DoesNotExist):
                 return JsonResponse(
                     utils.generate_hasura_error_payload(
@@ -1529,6 +1526,7 @@ class GraphqlCheckoutServer(HasuraCheckoutView):
         "endDate",
     ]
 
+    @transaction.atomic
     def post(self, request, *args, **kwargs):
         # Run the shared checkout validation first.
         result = self.validate_checkout_request()
@@ -1561,15 +1559,16 @@ class GraphqlCheckoutServer(HasuraCheckoutView):
                 client=self.project.client,
             )
 
-            # Update the domain status and commit it
+            # Update server inventory in the same transaction as the checkout.
             self.object.last_used_by = self.user_obj
             self.object.server_status = self.unavailable_status
-            self.object.save()
+            self.object.save(update_fields=["last_used_by", "server_status"])
             data = {
                 "result": "success",
             }
             return JsonResponse(data, status=self.status)
         except ValidationError:  # pragma: no cover
+            transaction.set_rollback(True)
             return JsonResponse(
                 utils.generate_hasura_error_payload(
                     "Could not create new checkout", "ValidationError"

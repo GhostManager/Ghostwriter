@@ -49,9 +49,7 @@ def release_server_on_delete(sender, instance, **kwargs):
     Switch the associated :model:`shepherd.StaticServer` back to the "Available" status
     when the latest :model:`shepherd.ServerHistory` is deleted.
     """
-    latest_entry = ServerHistory.objects.filter(server=instance.server).latest("end_date")
-    if instance == latest_entry:
-        available_status = ServerStatus.objects.get(server_status="Available")
-        server = StaticServer.objects.get(pk=instance.server.pk)
-        server.server_status = available_status
-        server.save()
+    server = StaticServer.objects.select_for_update().get(pk=instance.server_id)
+    if getattr(server.server_status, "server_status", None) == "Unavailable" and server.latest_checkout() == instance:
+        server.server_status = ServerStatus.objects.get(server_status="Available")
+        server.save(update_fields=["server_status"])
