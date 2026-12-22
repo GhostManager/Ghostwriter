@@ -137,10 +137,10 @@ class CheckoutForm(forms.ModelForm):
 
     def clean_end_date(self):
         end_date = self.cleaned_data["end_date"]
-        start_date = self.cleaned_data["start_date"]
+        start_date = self.cleaned_data.get("start_date")
 
         # Check if end_date comes before the start_date
-        if end_date < start_date:
+        if start_date is not None and end_date < start_date:
             raise ValidationError(_("The provided end date comes before the start date."), code="invalid")
         if self.instance.pk is None and end_date < date.today():
             raise ValidationError(_("A new domain checkout cannot end in the past."), code="invalid")
@@ -151,6 +151,7 @@ class CheckoutForm(forms.ModelForm):
         domain = self.cleaned_data["domain"]
 
         if insert:
+            domain.validate_registration_dates()
             if domain.is_expired():
                 raise ValidationError(_("This domain has expired!"), code="expired")
             if domain.registrar_locked:

@@ -551,10 +551,10 @@ class ServerCheckoutForm(forms.ModelForm):
 
     def clean_end_date(self):
         end_date = self.cleaned_data["end_date"]
-        start_date = self.cleaned_data["start_date"]
+        start_date = self.cleaned_data.get("start_date")
 
         # Check if end_date comes before the start_date
-        if end_date < start_date:
+        if start_date is not None and end_date < start_date:
             raise ValidationError(_("The provided end date comes before the start date."), code="invalid")
         return end_date
 

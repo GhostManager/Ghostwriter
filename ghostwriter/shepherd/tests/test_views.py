@@ -30,6 +30,7 @@ from ghostwriter.factories import (
     DomainFactory,
     DomainNoteFactory,
     DomainServerConnectionFactory,
+    ActivityTypeFactory,
     DomainStatusFactory,
     ExtraFieldModelFactory,
     ExtraFieldSpecFactory,
@@ -1451,6 +1452,24 @@ class HistoryCreateViewTests(TestCase):
     def test_view_uri_exists_at_desired_location(self):
         response = self.client_mgr.get(self.uri)
         self.assertEqual(response.status_code, 200)
+
+    def test_invalid_legacy_registration_dates_return_form_error(self):
+        project = ProjectFactory()
+        available = DomainStatusFactory._meta.model.objects.get_or_create(domain_status="Available")[0]
+        Domain.objects.filter(pk=self.domain.pk).update(
+            creation=date.today() + timedelta(days=2),
+            expiration=date.today() + timedelta(days=1),
+            domain_status=available,
+        )
+        response = self.client_mgr.post(self.uri, {
+            "client": project.client_id, "project": project.pk, "domain": self.domain.pk,
+            "activity_type": ActivityTypeFactory().pk, "start_date": date.today(), "end_date": date.today(),
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.context["form"].has_error("domain", "invalid_date"))
+        self.domain.refresh_from_db()
+        self.assertEqual(self.domain.domain_status, available)
+        self.assertFalse(self.domain.history_set.exists())
 
     def test_past_expiration_blocks_checkout_without_a_stored_expired_flag(self):
         self.domain.expiration = date.today() - timedelta(days=1)

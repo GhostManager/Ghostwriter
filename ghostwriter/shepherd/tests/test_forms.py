@@ -169,6 +169,13 @@ class CheckoutFormTests(TestCase):
         edit_form = CheckoutForm(user=self.user, instance=checkout, data=form.data)
         self.assertTrue(edit_form.is_valid(), edit_form.errors)
 
+    def test_invalid_start_date_preserves_field_error(self):
+        checkout = HistoryFactory(client=self.project.client, project=self.project, domain=self.domain)
+        data = dict(checkout.__dict__, start_date="invalid", end_date=date.today())
+        form = self.form_data(**data, user=self.user)
+        self.assertEqual(set(form.errors), {"start_date"})
+        self.assertTrue(form.has_error("start_date", "invalid"))
+
     def test_invalid_dates(self):
         end_date = date.today()
         start_date = date.today() + timedelta(days=20)
@@ -771,6 +778,13 @@ class ServerCheckoutFormTests(TestCase):
 
         edit_form = ServerCheckoutForm(user=self.user, instance=checkout, data=form.data)
         self.assertTrue(edit_form.is_valid(), edit_form.errors)
+
+    def test_invalid_start_date_preserves_field_error(self):
+        checkout = ServerHistoryFactory(client=self.project.client, project=self.project, server=self.server)
+        data = dict(checkout.__dict__, start_date="invalid", end_date=date.today())
+        form = self.form_data(**data, user=self.user)
+        self.assertEqual(set(form.errors), {"start_date"})
+        self.assertTrue(form.has_error("start_date", "invalid"))
 
     def test_invalid_dates(self):
         end_date = date.today()

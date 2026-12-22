@@ -27,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+* **Breaking GraphQL change.** Clients using the `user` or `manager` role must use `checkoutServer` in place of `insert_serverCheckout` and `insert_serverCheckout_one` to create server checkouts.
+
 * **Breaking GraphQL change.** Clients using the `user` or `manager` role must use `uploadEvidence` in place of `insert_evidence` and `insert_evidence_one`
   * Evidence updates for these roles can no longer change `reportId` on evidence records
 * **Breaking GraphQL change.** Clients using the `user` or `manager` role must switch from generated domain insert and update mutations to `saveDomain` (PR #1034)
