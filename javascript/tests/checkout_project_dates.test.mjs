@@ -1,0 +1,44 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { Window } from "happy-dom";
+
+const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+
+test("checkout dates follow the latest selection and preserve manual edits", () => {
+    const window = new Window({ settings: { enableJavaScriptEvaluation: true } });
+    try {
+        window.document.body.innerHTML = `
+            <form id="checkout-form" data-project-url="/projects/">
+                <select id="id_client"></select>
+                <select id="id_project"><option>A</option><option>B</option></select>
+                <input type="date" id="id_start_date"><input type="date" id="id_end_date">
+            </form>`;
+        window.eval(read("../../ghostwriter/static/js/jquery-3.6.1.min.js"));
+        const $ = window.jQuery;
+        const replies = [];
+        $.getJSON = (_url, _params, callback) => replies.push(callback);
+        const template = read("../../ghostwriter/shepherd/templates/snippets/checkout_project_dates.html");
+        window.eval(template.replace(/<\/?script>/g, ""));
+        const select = (project) => $("#id_project").val(project).trigger("change");
+        const dates = (day) => [{ fields: { start_date: day, end_date: day } }];
+
+        select("A");
+        select("B");
+        replies[1](dates("2026-05-10"));
+        replies[0](dates("2026-04-10"));
+        assert.equal($("#id_start_date").val(), "2026-05-10");
+
+        select("A");
+        $("#id_end_date").val("2026-06-01").trigger("input");
+        replies[2](dates("2026-04-10"));
+        assert.equal($("#id_end_date").val(), "2026-06-01");
+
+        select("B");
+        $("#id_client").trigger("change");
+        replies[3](dates("2026-07-01"));
+        assert.equal($("#id_start_date").val(), "2026-05-10");
+    } finally {
+        window.close();
+    }
+});

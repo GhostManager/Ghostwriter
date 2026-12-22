@@ -1,0 +1,16 @@
+<script>
+  (() => {
+    let revision = 0;
+    $("#id_client").on("change", () => ++revision);
+    $("#id_start_date, #id_end_date").on("input", () => ++revision);
+    $("#id_project").on("change", function () {
+      const request = ++revision;
+      if (!this.value) return;
+      $.getJSON($("#checkout-form").attr("data-project-url"), {project: this.value}, (data) => {
+        if (request !== revision || !data.length) return;
+        $("#id_start_date").val(data[0].fields.start_date);
+        $("#id_end_date").val(data[0].fields.end_date);
+      });
+    });
+  })();
+</script>

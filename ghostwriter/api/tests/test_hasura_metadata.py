@@ -885,6 +885,14 @@ class HasuraMetadataUserRoleTests(SimpleTestCase):
             with self.subTest(role=role):
                 self.assertIsNone(get_role_permission(table, role, "insert_permissions"))
 
+    def test_manager_can_edit_checkouts_by_any_operator(self):
+        for name in ("history", "serverhistory"):
+            with self.subTest(table=name):
+                table = load_yaml(HASURA_TABLE_DIR / f"public_shepherd_{name}.yaml")
+                update = get_role_permission(table, "manager", "update_permissions")["permission"]
+                self.assertEqual(update["filter"], {})
+                self.assertNotIn("operator_id", update["columns"])
+
     def test_server_checkout_updates_preserve_server(self):
         table = load_yaml(HASURA_TABLE_DIR / "public_shepherd_serverhistory.yaml")
         for role in ("user", "manager"):

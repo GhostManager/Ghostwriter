@@ -51,6 +51,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+* Managers can edit other operators’ domain and server checkouts through GraphQL. Checkout forms ignore late project date responses after the selection changes or the operator edits the dates.
+
 * Domain and server checkout forms list each eligible project once and prompt users to choose another client if the selected client was deleted. Editing a domain checkout shows its health and expiration warnings.
 
 * Extending a project on its last day also extends domain and static server checkouts still reserved through that day.

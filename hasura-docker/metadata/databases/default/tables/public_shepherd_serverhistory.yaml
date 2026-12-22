@@ -107,9 +107,7 @@ update_permissions:
         - project_id
         - server_role_id
         - start_date
-      filter:
-        operator_id:
-          _eq: X-Hasura-User-Id
+      filter: {}
       check: null
   - role: user
     permission:
