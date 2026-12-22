@@ -51,6 +51,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+* Domain and server checkout forms list each eligible project once and prompt users to choose another client if the selected client was deleted. Editing a domain checkout shows its health and expiration warnings.
+
 * Extending a project on its last day also extends domain and static server checkouts still reserved through that day.
 * Domain and static server checkouts keep their dates in order when a project is rescheduled. GraphQL checkout edits reject inverted dates and require the client to match the selected project.
 * Migration 0067 aligns existing checkout clients with their projects. If it finds inverted checkout dates, it lists sample IDs so operators can correct the dates and retry.

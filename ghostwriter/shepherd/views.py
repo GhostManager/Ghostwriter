@@ -115,10 +115,13 @@ class AjaxLoadProjects(RoleBasedAccessControlMixin, View):
                     projects = (
                         projects.filter(Q(client_id=client_id) & Q(complete=False))
                         .order_by("codename")
+                        .distinct()
                         .defer("extra_fields")
                     )
                     return render(request, "shepherd/project_dropdown_list.html", {"projects": projects})
                 return HttpResponse(status=403)
+            except Client.DoesNotExist:
+                return render(request, "shepherd/project_dropdown_list.html", {"client_deleted": True})
             except ValueError:
                 logger.error("Received bad primary key value for client: %s", client_id)
         return HttpResponse(status=400)
@@ -1173,7 +1176,7 @@ class HistoryUpdate(RoleBasedAccessControlMixin, UpdateView):
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         ctx["domain_name"] = self.object.domain.name
-        ctx["domain"] = self.get_object()
+        ctx["domain"] = self.object.domain
         ctx["cancel_link"] = "{}#history".format(
             reverse("shepherd:domain_detail", kwargs={"pk": self.object.domain.id})
         )

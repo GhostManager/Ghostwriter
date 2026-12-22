@@ -1560,6 +1560,16 @@ class HistoryUpdateViewTests(TestCase):
         )
         self.assertEqual(response.context["domain_name"], self.entry.domain.name)
 
+    def test_edit_displays_domain_health_and_expiration_warnings(self):
+        Domain.objects.filter(pk=self.entry.domain_id).update(
+            health_status=HealthStatusFactory(health_status="Burned"),
+            expiration=date.today() + timedelta(days=7),
+            auto_renew=False,
+        )
+        response = self.client_mgr.get(self.uri)
+        self.assertContains(response, "Domain is flagged as Burned!")
+        self.assertContains(response, "Domain expires within the next 30 days and will not auto-renew.")
+
     def test_domain_and_operator_preserved_after_update(self):
         # Ensure the entry's project belongs to the same client for form validation
         self.entry.project.client = self.entry.client
@@ -2929,6 +2939,19 @@ class LoadProjectsViewTests(TestCase):
         ClientInviteFactory(client=self.org, user=self.user)
         response = self.client_auth.get(self.uri)
         self.assertEqual(response.status_code, 200)
+
+    def test_deleted_client_returns_only_a_reselection_prompt(self):
+        self.org.delete()
+        response = self.client_mgr.get(self.uri)
+        self.assertContains(response, '<option value="">Client no longer exists. Select another client.</option>', html=True)
+        self.assertContains(response, "<option", count=1)
+
+    def test_client_invitee_sees_one_option_per_project_with_multiple_assignments(self):
+        project = ProjectFactory(client=self.org)
+        ClientInviteFactory(client=self.org, user=self.user)
+        ProjectAssignmentFactory.create_batch(2, project=project)
+        response = self.client_auth.get(self.uri)
+        self.assertContains(response, f'<option value="{project.pk}">', count=1)
 
     def test_bad_parameters(self):
         response = self.client_mgr.get(f"{self.uri}foo")
