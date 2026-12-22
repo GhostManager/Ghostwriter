@@ -32,7 +32,7 @@ django-filter==25.2
 django-import-export==4.4.1
 django-q2==1.10.0
 djangorestframework-api-key==3.1.0
-docutils==0.23
+docutils==0.23.1
 # Forked version of python-docx-template with fixes for Ghostwriter
 docxtpl[subdoc] @ git+https://github.com/GhostManager/python-docx-template.git@v0.21.0
 dnspython==2.9.2
