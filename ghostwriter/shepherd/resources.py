@@ -23,9 +23,9 @@ from ghostwriter.shepherd.models import (
 )
 
 
-class DomainImportLoader(ModelInstanceLoader):
+class InventoryImportLoader(ModelInstanceLoader):
     def get_queryset(self):
-        return super().get_queryset().select_for_update()
+        return super().get_queryset().select_for_update(of=("self",))
 
 
 class DomainResource(resources.ModelResource):
@@ -69,7 +69,7 @@ class DomainResource(resources.ModelResource):
 
     class Meta:
         model = Domain
-        instance_loader_class = DomainImportLoader
+        instance_loader_class = InventoryImportLoader
         skip_unchanged = False
         exclude = (
             "last_used_by",
@@ -122,8 +122,18 @@ class StaticServerResource(resources.ModelResource):
     def before_import_row(self, row, **kwargs):
         taggit_before_import_row(row)
 
+    @transaction.atomic
+    def import_row(self, row, instance_loader, **kwargs):
+        return super().import_row(row, instance_loader, **kwargs)
+
+    def import_field(self, field, instance, row, is_m2m=False, **kwargs):
+        if field.attribute == "server_status" and not instance._state.adding and instance.has_active_checkout():
+            return
+        super().import_field(field, instance, row, is_m2m, **kwargs)
+
     class Meta:
         model = StaticServer
+        instance_loader_class = InventoryImportLoader
         skip_unchanged = False
         exclude = ("last_used_by",)
 

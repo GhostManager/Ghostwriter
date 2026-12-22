@@ -49,6 +49,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+* New static server checkouts require available inventory and an end date of today or later. Active reservations protect inventory status during edits and imports.
+* Releasing an overdue server preserves its recorded end date. My Active Assets highlights domain and server checkouts ending tomorrow, and active-only monitoring selects checked-out servers.
+
 * Scheduled domain releases now log and skip domains whose expiration date precedes their purchase date so other releases can proceed.
 * Domain and static server checkout edits preserve the original asset in the web forms and GraphQL
 * Simultaneous static server checkouts reserve the server once. Releasing or deleting an older checkout preserves the current reservation.

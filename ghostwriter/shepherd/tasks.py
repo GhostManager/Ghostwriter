@@ -7,6 +7,7 @@ import traceback
 from asgiref.sync import async_to_sync
 from collections import defaultdict
 from datetime import date, datetime, timedelta
+from functools import partial
 from math import ceil
 
 # Django Imports
@@ -213,7 +214,7 @@ def release_domains(no_action=False):
                 domain_updates["errors"][domain.name] = reason
                 logger.warning("Skipping domain %s (id=%s) during release: %s", domain.name, domain.pk, reason)
                 continue
-            checkout = domain.latest_checkout()
+            checkout = domain.latest_checkout(for_update=True)
             release_date = checkout.end_date if checkout else None
             if release_date and release_date >= today:
                 if no_action or release_date != today + timedelta(days=1) or not slack.enabled:
@@ -254,8 +255,7 @@ def release_domains(no_action=False):
 def release_servers(no_action=False):
     """
     Pull all :model:`shepherd.StaticServer` currently checked-out in Shepherd and
-    update the ``server_status`` to ``Available`` if the project's end date is today
-    or in the past.
+    release them after their latest checkout ends.
 
     **Parameters**
 
@@ -264,73 +264,42 @@ def release_servers(no_action=False):
         should be released now (Default: False)
     """
     server_updates = {"errors": {}}
-    servers_to_be_released = []
-
     slack = SlackNotification()
 
-    # First get all server set to ``Unavailable``
-    queryset = StaticServer.objects.filter(server_status__server_status="Unavailable")
+    def notify(message, channel):
+        error = slack.send_msg(message, channel)
+        if error:
+            logger.warning("Attempt to send a Slack notification returned an error: %s", error)
 
-    # Go through each ``Unavailable`` server and check it against projects
-    for server in queryset:
-        release_me = True
-        slack_channel = None
-
-        # Get the latest project checkout for the server
-        checkout = server.latest_checkout()
-        if checkout:
-            release_date = checkout.end_date
-            warning_date = release_date - timedelta(1)
-            if checkout.project.slack_channel:
-                slack_channel = checkout.project.slack_channel
-            # Check if date is before or is the end date
-            if date.today() <= release_date:
-                release_me = False
-            # Check if tomorrow is the end date
-            if date.today() == warning_date:
-                release_me = False
-                message = "Your server, {}, will be released tomorrow! Modify the project's end date as needed.".format(
-                    server.ip_address
-                )
-                if slack.enabled:
-                    err = slack.send_msg(message, slack_channel)
-                    if err:
-                        logger.warning(
-                            "Attempt to send a Slack notification returned an error: %s",
-                            err,
-                        )
-        else:
-            logger.warning(
-                "The server %s has no project history, so releasing it",
-                server.ip_address,
-            )
-            release_date = datetime.today()
-
-        # If ``release_me`` is still ``True``, release the server
-        if release_me:
-            logger.warning("The server %s is marked for release", server.ip_address)
-            servers_to_be_released.append(server)
-            server_updates[server.id] = {}
-            server_updates[server.id]["server"] = server.ip_address
-            server_updates[server.id]["hostname"] = server.name
-            server_updates[server.id]["release_date"] = release_date
-
-            # Check ``no_action`` and just return list if it is set to ``True``
-            if no_action:
-                server_updates[server.id]["change"] = "no action"
+    unavailable = StaticServer.objects.filter(server_status__server_status="Unavailable")
+    for server_id in unavailable.values_list("pk", flat=True):
+        with transaction.atomic():
+            server = unavailable.select_for_update(of=("self",)).filter(pk=server_id).first()
+            if server is None:
+                continue
+            checkout = server.latest_checkout(for_update=True)
+            today = date.today()
+            release_date = checkout.end_date if checkout else datetime.today()
+            if checkout and checkout.end_date >= today:
+                if no_action or checkout.end_date != today + timedelta(days=1):
+                    continue
+                message = f"Your checkout for {server.ip_address} ends tomorrow. Extend the checkout if needed."
             else:
-                logger.info("Releasing %s back into the pool.", server.ip_address)
-                message = "Your server, {}, has been released.".format(server.ip_address)
-                if slack.enabled:
-                    err = slack.send_msg(message, slack_channel)
-                    if err:
-                        logger.warning(
-                            "Attempt to send a Slack notification returned an error: %s",
-                            err,
-                        )
+                server_updates[server.pk] = {
+                    "server": server.ip_address,
+                    "hostname": server.name,
+                    "release_date": release_date,
+                    "change": "no action" if no_action else "released",
+                }
+                if no_action:
+                    continue
                 server.server_status = ServerStatus.objects.get(server_status="Available")
-                server.save()
-                server_updates[server.id]["change"] = "released"
+                server.save(update_fields=["server_status"])
+                message = f"Your server, {server.ip_address}, has been released."
+
+            if slack.enabled:
+                channel = checkout.project.slack_channel if checkout and checkout.project_id else None
+                transaction.on_commit(partial(notify, message, channel))
 
     logger.info("Server release task completed at %s", datetime.now())
     return server_updates
@@ -593,7 +562,7 @@ def scan_servers(only_active=False):
     scanner = nmap.PortScanner()
     # Get the servers stored as static/owned servers
     if only_active:
-        server_queryset = StaticServer.objects.filter(server_status__server_status="Active")
+        server_queryset = StaticServer.objects.filter(server_status__server_status="Unavailable")
     else:
         server_queryset = StaticServer.objects.all()
     # Run a scan against each server in the queryset
@@ -607,23 +576,20 @@ def scan_servers(only_active=False):
             "--max-retries 1 "
             "--max-scan-delay 0 --open",
         )
+        if not slack.enabled:
+            continue
+        checkout = ServerHistory.objects.filter(
+            server=server, server__server_status__server_status="Unavailable"
+        ).select_related("project").order_by("-pk").first()
+        if checkout is None or checkout.project_id is None:
+            continue
         for host in scanner.all_hosts():
             for proto in scanner[host].all_protocols():
-                lport = scanner[host][proto].keys()
-                for port in lport:
-                    if server.server_status.server_status == "Unavailable":
-                        message = "Your server, {}, has an open port - {}".format(host, port)
-                        latest = ServerHistory.objects.filter(server=server)[0]
-                        if slack.enabled:
-                            if latest.project.slack_channel:
-                                err = slack.send_msg(message, latest.project.slack_channel)
-                            else:
-                                err = slack.send_msg(message)
-                            if err:
-                                logger.warning(
-                                    "Attempt to send a Slack notification returned an error: %s",
-                                    err,
-                                )
+                for port in scanner[host][proto]:
+                    message = f"Your server, {host}, has an open port - {port}"
+                    err = slack.send_msg(message, checkout.project.slack_channel or None)
+                    if err:
+                        logger.warning("Attempt to send a Slack notification returned an error: %s", err)
 
 
 def fetch_namecheap_domains():

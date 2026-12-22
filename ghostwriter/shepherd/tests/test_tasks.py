@@ -4,7 +4,7 @@
 from datetime import date, timedelta
 from importlib import import_module
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 # Django Imports
 from django.apps import apps
@@ -20,16 +20,108 @@ from ghostwriter.factories import (
     HistoryFactory,
     NamecheapConfigurationFactory,
     ProjectFactory,
+    ServerHistoryFactory,
+    ServerStatusFactory,
     SlackConfigurationFactory,
+    StaticServerFactory,
     VirusTotalConfigurationFactory,
     WhoisStatusFactory,
 )
 from ghostwriter.modules.review import DomainReview, VirusTotalRequestError
 from ghostwriter.shepherd.models import Domain
-from ghostwriter.shepherd.tasks import check_domains, check_expiration, fetch_namecheap_domains, namecheap_reset_dns, release_domains
+from ghostwriter.shepherd.tasks import check_domains, check_expiration, fetch_namecheap_domains, namecheap_reset_dns, release_domains, release_servers, scan_servers
 
 LEGACY_DGA_REASON = "Domain is tagged with `DGA` for domain generation algorithm, and likely flagged for malware."
 
+
+
+class ServerInventoryTaskTests(TestCase):
+    def setUp(self):
+        self.available = ServerStatusFactory(server_status="Available")
+        self.unavailable = ServerStatusFactory(server_status="Unavailable")
+        self.server = StaticServerFactory(server_status=self.unavailable)
+        self.checkout = ServerHistoryFactory(
+            server=self.server, end_date=date.today() - timedelta(days=1),
+            project=ProjectFactory(slack_channel="previous-project"),
+        )
+
+    def test_hasura_status_guard_checks_latest_reservation(self):
+        table = type(self.server).objects.filter(pk=self.server.pk)
+        ServerHistoryFactory(server=self.server, end_date=date.today())
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT set_config('hasura.user', %s, true)", ['{"x-hasura-role":"user"}'])
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            table.update(server_status=self.available)
+        self.assertEqual(table.update(name="renamed.example"), 1)
+        ServerHistoryFactory(server=self.server, end_date=date.today() - timedelta(days=1))
+        self.assertEqual(table.update(server_status=self.available), 1)
+
+    @patch("ghostwriter.shepherd.tasks.nmap.PortScanner")
+    @patch("ghostwriter.shepherd.tasks.SlackNotification")
+    def test_active_only_selects_checked_out_servers(self, slack, scanner):
+        StaticServerFactory(server_status=self.available)
+        StaticServerFactory(server_status=ServerStatusFactory(server_status="Reserved"))
+        scan_servers(only_active=True)
+        calls = scanner.return_value.scan.call_args_list
+        self.assertEqual([call.args[0] for call in calls], [self.server.ip_address])
+
+    @patch("ghostwriter.shepherd.tasks.nmap.PortScanner")
+    @patch("ghostwriter.shepherd.tasks.SlackNotification")
+    def test_monitor_routes_only_to_current_project(self, slack_class, scanner_class):
+        ServerHistoryFactory(server=self.server, project=ProjectFactory(slack_channel="current-project"))
+        StaticServerFactory(server_status=self.unavailable)
+        unassigned = StaticServerFactory(server_status=self.unavailable)
+        ServerHistoryFactory(server=unassigned, project=None)
+        scanner = scanner_class.return_value
+        scanner.all_hosts.return_value = ["192.0.2.1"]
+        host = MagicMock()
+        host.all_protocols.return_value = ["tcp"]
+        host.__getitem__.return_value = {443: {}}
+        scanner.__getitem__.return_value = host
+        scan_servers()
+        slack_class.return_value.send_msg.assert_called_once_with(
+            "Your server, 192.0.2.1, has an open port - 443", "current-project"
+        )
+
+    @patch("ghostwriter.shepherd.tasks.SlackNotification")
+    def test_dry_run_suppresses_tomorrow_reminder(self, slack_class):
+        self.checkout.end_date = date.today() + timedelta(days=1)
+        self.checkout.save(update_fields=["end_date"])
+        with self.captureOnCommitCallbacks(execute=True):
+            release_servers(no_action=True)
+        slack_class.return_value.send_msg.assert_not_called()
+        with self.captureOnCommitCallbacks(execute=True):
+            release_servers()
+        slack_class.return_value.send_msg.assert_called_once()
+        self.server.refresh_from_db()
+        self.assertEqual(self.server.server_status, self.unavailable)
+
+    @patch("ghostwriter.shepherd.tasks.SlackNotification")
+    def test_release_notifies_only_after_commit(self, slack_class):
+        with self.captureOnCommitCallbacks(execute=True):
+            result = release_servers()
+            self.assertEqual(result[self.server.pk]["change"], "released")
+            slack_class.return_value.send_msg.assert_not_called()
+        self.server.refresh_from_db()
+        self.assertEqual(self.server.server_status, self.available)
+        slack_class.return_value.send_msg.assert_called_once_with(
+            f"Your server, {self.server.ip_address}, has been released.", "previous-project"
+        )
+
+    @patch("ghostwriter.shepherd.tasks.SlackNotification")
+    def test_release_rechecks_reservation_under_lock(self, slack_class):
+        # Simulate a replacement reservation between candidate selection and locking.
+        def replace_before_lock(execute, sql, params, many, context):
+            if "FOR UPDATE" in sql and '"shepherd_staticserver"' in sql:
+                ServerHistoryFactory(server=self.server, end_date=date.today() + timedelta(days=7))
+            return execute(sql, params, many, context)
+
+        with connection.execute_wrapper(replace_before_lock), self.captureOnCommitCallbacks(execute=True):
+            result = release_servers()
+        self.assertNotIn(self.server.pk, result)
+        self.server.refresh_from_db()
+        self.assertEqual(self.server.server_status, self.unavailable)
+        slack_class.return_value.send_msg.assert_not_called()
 
 
 class NamecheapSyncTests(TestCase):
@@ -811,6 +903,22 @@ class DomainHealthTaskTests(TestCase):
                 self.assertEqual(self.domain.domain_status, unavailable)
                 self.assertEqual(valid.domain_status.domain_status, "Unavailable" if dry_run else "Available")
         reset_dns.assert_not_called()
+
+    def test_release_reads_extended_end_date_under_checkout_lock(self):
+        unavailable = DomainStatusFactory(domain_status="Unavailable")
+        Domain.objects.filter(pk=self.domain.pk).update(domain_status=unavailable)
+        checkout = HistoryFactory(domain=self.domain, end_date=date.today() - timedelta(days=1))
+
+        def extend_before_lock(execute, sql, params, many, context):
+            if 'FROM "shepherd_history"' in sql and "FOR UPDATE" in sql:
+                type(checkout).objects.filter(pk=checkout.pk).update(end_date=date.today() + timedelta(days=7))
+            return execute(sql, params, many, context)
+
+        with connection.execute_wrapper(extend_before_lock):
+            result = release_domains()
+        self.assertNotIn(self.domain.pk, result)
+        self.domain.refresh_from_db()
+        self.assertEqual(self.domain.domain_status, unavailable)
 
     def test_old_checkout_date_does_not_extend_newer_booking(self):
         unavailable = DomainStatusFactory(domain_status="Unavailable")

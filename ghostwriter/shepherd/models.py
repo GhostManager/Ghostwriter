@@ -374,9 +374,12 @@ class Domain(models.Model):
             and getattr(self.domain_status, "domain_status", None) == "Available"
         )
 
-    def latest_checkout(self):
-        """Checkout creation order stays stable when operators edit historical dates."""
-        return self.history_set.order_by("-pk").first()
+    def latest_checkout(self, *, for_update=False):
+        """Return the most recently created checkout, optionally locking it for release."""
+        history = self.history_set.order_by("-pk")
+        if for_update:
+            history = history.select_for_update()
+        return history.first()
 
     def current_checkout(self):
         """Return the current for an Unavailable domain."""
@@ -471,9 +474,7 @@ class History(models.Model):
         """
         Test if the instance's end_date DateField value is within the next 24-48 hours.
         """
-        if date.today() == self.end_date or date.today() == datetime.timedelta(days=1) or date.today() > self.end_date:
-            return True
-        return False
+        return self.end_date <= date.today() + datetime.timedelta(days=1)
 
 
 class ServerStatus(models.Model):
@@ -581,9 +582,22 @@ class StaticServer(models.Model):
     def get_absolute_url(self):
         return reverse("shepherd:server_detail", args=[str(self.id)])
 
-    def latest_checkout(self):
-        """Return the most recently created checkout, regardless of edited dates."""
-        return self.serverhistory_set.order_by("-pk").first()
+    @property
+    def can_checkout(self):
+        return getattr(self.server_status, "server_status", None) == "Available"
+
+    def has_active_checkout(self):
+        if getattr(self.server_status, "server_status", None) != "Unavailable":
+            return False
+        latest = self.latest_checkout()
+        return latest is not None and latest.end_date >= date.today()
+
+    def latest_checkout(self, *, for_update=False):
+        """Return the most recently created checkout, optionally locking it for release."""
+        history = self.serverhistory_set.order_by("-pk")
+        if for_update:
+            history = history.select_for_update()
+        return history.first()
 
     def __str__(self):
         return f"{self.ip_address} ({self.name}) [{self.server_provider}]"
@@ -671,6 +685,9 @@ class ServerHistory(models.Model):
     def get_absolute_url(self):
         return reverse("shepherd:server_history_update", args=[str(self.id)])
 
+    def has_started(self):
+        return self.start_date <= date.today()
+
     def __str__(self):
         return f"{self.server.ip_address} ({self.server.name}) [{self.activity_type.activity}]"
 
@@ -692,9 +709,7 @@ class ServerHistory(models.Model):
         """
         Test if the instance's ``end_date`` DateField value is within the next 24-48 hours.
         """
-        if date.today() == self.end_date or date.today() == datetime.timedelta(days=1) or date.today() > self.end_date:
-            return True
-        return False
+        return self.end_date <= date.today() + datetime.timedelta(days=1)
 
 
 class TransientServer(models.Model):

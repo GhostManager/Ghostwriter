@@ -570,7 +570,7 @@ class HasuraCheckoutView(JwtRequiredMixin, HasuraActionView):
                 self.unavailable_status = ServerStatus.objects.get(
                     server_status="Unavailable"
                 )
-                if self.object.server_status == self.unavailable_status:
+                if not self.object.can_checkout:
                     return JsonResponse(
                         utils.generate_hasura_error_payload(
                             "Server is unavailable", "ServerUnavailable"
@@ -606,9 +606,10 @@ class HasuraCheckoutView(JwtRequiredMixin, HasuraActionView):
                     ),
                     status=400,
                 )
-            if self.status_model == DomainStatus and self.end_date.date() < date.today():
+            if self.end_date.date() < date.today():
+                asset = "domain" if self.status_model == DomainStatus else "server"
                 return JsonResponse(
-                    utils.generate_hasura_error_payload("A new domain checkout cannot end in the past.", "InvalidDates"),
+                    utils.generate_hasura_error_payload(f"A new {asset} checkout cannot end in the past.", "InvalidDates"),
                     status=400,
                 )
             # Set the optional inputs (keys will not always exist)

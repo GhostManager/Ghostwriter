@@ -244,7 +244,7 @@ class DomainRelease(RoleBasedAccessControlMixin, SingleObjectMixin, View):
         obj = self.get_object()
         with transaction.atomic():
             domain_instance = Domain.objects.select_for_update().get(pk=obj.domain_id)
-            current = domain_instance.latest_checkout()
+            current = domain_instance.latest_checkout(for_update=True)
             if domain_instance.domain_status.domain_status != "Unavailable" or current != obj:
                 return JsonResponse(
                     {"result": "error", "message": "This is no longer the current checkout."}, status=409
@@ -303,12 +303,18 @@ class ServerRelease(RoleBasedAccessControlMixin, SingleObjectMixin, View):
     def post(self, *args, **kwargs):
         obj = self.get_object()
         server = StaticServer.objects.select_for_update().get(pk=obj.server_id)
-        if getattr(server.server_status, "server_status", None) != "Unavailable" or server.latest_checkout() != obj:
+        current = server.latest_checkout(for_update=True)
+        if getattr(server.server_status, "server_status", None) != "Unavailable" or current != obj:
             return JsonResponse({"result": "error", "message": "This is no longer the current checkout."}, status=409)
+        if not current.has_started():
+            return JsonResponse(
+                {"result": "error", "message": "Delete this checkout to cancel it before it starts."}, status=409
+            )
         server.server_status = ServerStatus.objects.get(server_status="Available")
         server.save(update_fields=["server_status"])
-        obj.end_date = date.today()
-        obj.save(update_fields=["end_date"])
+        if current.end_date > date.today():
+            current.end_date = date.today()
+            current.save(update_fields=["end_date"])
         data = {"result": "success", "message": "Server successfully released."}
         logger.info(
             "Released %s %s by request of %s",
@@ -1446,6 +1452,13 @@ class ServerUpdate(RoleBasedAccessControlMixin, UpdateView):
     template_name = "shepherd/server_form.html"
     form_class = ServerForm
 
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        if self.request.method == "POST":
+            # ATOMIC_REQUESTS holds this lock through validation and saving.
+            return queryset.select_for_update(of=("self",))
+        return queryset
+
     def get_success_url(self):
         messages.success(self.request, "Server successfully updated.", extra_tags="alert-success")
         return reverse("shepherd:server_detail", kwargs={"pk": self.object.pk})
@@ -1551,7 +1564,7 @@ class ServerHistoryCreate(RoleBasedAccessControlMixin, CreateView):
     def form_valid(self, form):
         server = StaticServer.objects.select_for_update().get(pk=self.server.pk)
         unavailable = ServerStatus.objects.get(server_status="Unavailable")
-        if server.server_status_id == unavailable.pk:
+        if not server.can_checkout:
             form.add_error("server", "This server is unavailable for checkout.")
             return self.form_invalid(form)
 

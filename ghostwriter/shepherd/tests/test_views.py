@@ -1681,7 +1681,11 @@ class DomainReleaseViewTests(TestCase):
         self.assertTrue(self.client_auth.login(username=self.user.username, password=PASSWORD))
 
     def test_view_uri_exists_at_desired_location(self):
-        response = self.client_auth.post(self.uri)
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client_auth.post(self.uri)
+        self.assertTrue(any(
+            'FROM "shepherd_history"' in query["sql"] and "FOR UPDATE" in query["sql"] for query in queries
+        ))
 
         self.domain.refresh_from_db()
         self.checkout.refresh_from_db()
@@ -2393,6 +2397,29 @@ class ServerReleaseViewTests(TestCase):
     def test_view_requires_login(self):
         response = self.client.post(self.uri)
         self.assertEqual(response.status_code, 302)
+
+    def test_late_release_preserves_historical_end_date(self):
+        yesterday = date.today() - timedelta(days=1)
+        self.checkout.end_date = yesterday
+        self.checkout.save(update_fields=["end_date"])
+        self.assertEqual(self.client_auth.post(self.uri).status_code, 200)
+        self.checkout.refresh_from_db()
+        self.server.refresh_from_db()
+        self.assertEqual(self.checkout.end_date, yesterday)
+        self.assertEqual(self.server.server_status, self.available_status)
+
+    def test_future_server_checkout_offers_cancellation_and_refuses_release(self):
+        self.checkout.start_date = date.today() + timedelta(days=1)
+        self.checkout.save(update_fields=["start_date"])
+        page = self.client_auth.get(reverse("shepherd:user_assets"))
+        self.assertContains(page, reverse("shepherd:server_history_delete", args=[self.checkout.pk]))
+        self.assertNotContains(page, self.uri)
+        response = self.client_auth.post(self.uri)
+        self.assertEqual(response.status_code, 409)
+        self.server.refresh_from_db()
+        self.checkout.refresh_from_db()
+        self.assertEqual(self.server.server_status, self.unavailable_status)
+        self.assertEqual(self.checkout.end_date, self.end_date)
 
     def test_superseded_checkout_cannot_release_server(self):
         ServerHistoryFactory(server=self.server, end_date=self.checkout.end_date)

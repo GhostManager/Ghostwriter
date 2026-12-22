@@ -321,6 +321,8 @@ class HistoryModelTests(TestCase):
 
         try:
             self.assertEqual(False, domain.will_be_released())
+            domain.end_date = date.today() + timedelta(days=1)
+            self.assertTrue(domain.will_be_released())
 
             domain.end_date = date.today()
             domain.save()
@@ -603,6 +605,8 @@ class ServerHistoryModelTests(TestCase):
 
         try:
             self.assertEqual(False, entry.will_be_released())
+            entry.end_date = date.today() + timedelta(days=1)
+            self.assertTrue(entry.will_be_released())
 
             entry.end_date = date.today()
             entry.save()

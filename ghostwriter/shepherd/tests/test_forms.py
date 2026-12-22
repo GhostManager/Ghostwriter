@@ -3,7 +3,10 @@ import logging
 from datetime import date, timedelta
 
 # Django Imports
+from django.contrib import admin
 from django.test import TestCase
+
+from tablib import Dataset
 
 # Ghostwriter Libraries
 from ghostwriter.factories import (
@@ -22,6 +25,7 @@ from ghostwriter.factories import (
     TransientServerFactory,
     UserFactory,
 )
+from ghostwriter.shepherd.resources import StaticServerResource
 from ghostwriter.shepherd.forms import (
     BurnForm,
     CheckoutForm,
@@ -687,6 +691,35 @@ class ServerFormTests(TestCase):
             },
         )
 
+    def test_active_checkout_preserves_status_during_metadata_edit(self):
+        self.server.server_status = ServerStatusFactory(server_status="Unavailable")
+        self.server.save()
+        ServerHistoryFactory(server=self.server)
+        data = self.form_data(**self.server.__dict__).data
+        data.update(name="renamed.example", server_status=ServerStatusFactory(server_status="Available").pk)
+        form = ServerForm(data=data, instance=self.server)
+        self.assertTrue(form.is_valid(), form.errors)
+        form.save()
+        self.server.refresh_from_db()
+        self.assertEqual(self.server.name, "renamed.example")
+        self.assertEqual(self.server.server_status.server_status, "Unavailable")
+
+    def test_inventory_import_and_admin_preserve_active_reservation(self):
+        unavailable = ServerStatusFactory(server_status="Unavailable")
+        available = ServerStatusFactory(server_status="Available")
+        self.server.server_status = unavailable
+        self.server.save()
+        ServerHistoryFactory(server=self.server)
+        server_admin = admin.site._registry[type(self.server)]
+        self.assertIn("server_status", server_admin.get_readonly_fields(None, self.server))
+
+        rows = Dataset(headers=["id", "ip_address", "name", "server_status"])
+        rows.append([self.server.pk, self.server.ip_address, "imported.example", available.server_status])
+        StaticServerResource().import_data(rows, raise_errors=True)
+        self.server.refresh_from_db()
+        self.assertEqual(self.server.name, "imported.example")
+        self.assertEqual(self.server.server_status, unavailable)
+
     def test_valid_data(self):
         server = self.server_dict.copy()
         server["ip_address"] = "1.1.1.1"
@@ -710,7 +743,7 @@ class ServerCheckoutFormTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.unavailable_status = ServerStatusFactory(server_status="Unavailable")
-        cls.server = StaticServerFactory()
+        cls.server = StaticServerFactory(server_status=ServerStatusFactory(server_status="Available"))
         cls.unavailable_server = StaticServerFactory(server_status=cls.unavailable_status)
         cls.project = ProjectFactory()
         cls.user = UserFactory(password=PASSWORD)
@@ -811,6 +844,18 @@ class ServerCheckoutFormTests(TestCase):
 
         self.assertEqual(len(errors), 1)
         self.assertEqual(errors[0].code, "invalid")
+
+    def test_reserved_server_and_past_checkout_are_rejected(self):
+        self.server.server_status = ServerStatusFactory(server_status="Reserved")
+        self.server.save()
+        yesterday = date.today() - timedelta(days=1)
+        checkout = ServerHistoryFactory(client=self.project.client, project=self.project, server=self.server,
+                                        start_date=yesterday, end_date=yesterday)
+        form = self.form_data(**checkout.__dict__, user=self.user)
+        self.assertTrue(form.has_error("server", "unavailable"))
+        self.assertTrue(form.has_error("end_date", "invalid"))
+        edit = ServerCheckoutForm(user=self.user, data=form.data, instance=checkout)
+        self.assertTrue(edit.is_valid(), edit.errors)
 
     def test_unavailable_server(self):
         checkout = ServerHistoryFactory(

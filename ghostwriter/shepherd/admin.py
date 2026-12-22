@@ -314,6 +314,19 @@ class StaticServerAdmin(ImportExportModelAdmin):
     def get_queryset(self, request):
         return super().get_queryset(request).prefetch_related("tags")
 
+    @transaction.atomic
+    def save_model(self, request, obj, form, change):
+        if change:
+            requested_status = obj.server_status_id
+            obj.refresh_from_db(fields=["server_status"], from_queryset=StaticServer.objects.select_for_update())
+            if "server_status" in form.changed_data and not obj.has_active_checkout():
+                obj.server_status_id = requested_status
+        super().save_model(request, obj, form, change)
+
+    def get_readonly_fields(self, request, obj=None):
+        fields = super().get_readonly_fields(request, obj)
+        return (*fields, "server_status") if obj and obj.has_active_checkout() else fields
+
     def tag_list(self, obj):
         return ", ".join(o.name for o in obj.tags.all())
 

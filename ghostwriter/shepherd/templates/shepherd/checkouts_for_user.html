@@ -111,11 +111,16 @@
                       <div class="table-row-actions">
                         <a class="table-row-action" title="Edit server checkout" aria-label="Edit server checkout"
                            href="{% url 'shepherd:server_history_update' entry.id %}"><i class="fas fa-pen" aria-hidden="true"></i></a>
+                        {% if entry.has_started %}
                         <button type="button" class="table-row-action table-row-action-danger js-release-asset"
                                 title="Release server" aria-label="Release server"
                                 release-asset-csrftoken="{{ csrf_token }}"
                                 release-asset-url="{% url 'shepherd:ajax_server_release' entry.id %}"
                                 release-asset-id="{{ entry.id }}"><i class="fas fa-undo" aria-hidden="true"></i></button>
+                        {% else %}
+                        <a class="table-row-action table-row-action-danger" title="Cancel future server checkout"
+                           aria-label="Cancel future server checkout" href="{% url 'shepherd:server_history_delete' entry.id %}"><i class="fas fa-trash" aria-hidden="true"></i></a>
+                        {% endif %}
                       </div>
                     </td>
                   </tr>

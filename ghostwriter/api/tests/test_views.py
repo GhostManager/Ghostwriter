@@ -1582,7 +1582,7 @@ class HasuraCheckoutTests(TestCase):
         )
 
         cls.server_unavailable = ServerStatusFactory(server_status="Unavailable")
-        cls.server = StaticServerFactory()
+        cls.server = StaticServerFactory(server_status=ServerStatusFactory(server_status="Available"))
         cls.unavailable_server = StaticServerFactory(
             server_status=cls.server_unavailable
         )
@@ -1709,6 +1709,25 @@ class HasuraCheckoutTests(TestCase):
         )
         self.server.refresh_from_db()
         self.assertEqual(self.server.server_status, self.server_unavailable)
+
+    def test_graphql_rejects_reserved_server_and_past_checkout(self):
+        _, token = generate_user_jwt(self.user)
+        reserved = ServerStatusFactory(server_status="Reserved")
+        for status, end, code in (
+            (reserved, date.today(), "ServerUnavailable"),
+            (self.server.server_status, date.today() - timedelta(days=1), "InvalidDates"),
+        ):
+            with self.subTest(code=code):
+                self.server.server_status = status
+                self.server.save()
+                data = self.generate_server_data(self.project.pk, self.server.pk, self.activity.pk,
+                                                 self.server_role.pk, start_date=end, end_date=end)
+                response = self.client.post(self.server_uri, data=data, content_type="application/json",
+                                            HTTP_HASURA_ACTION_SECRET=ACTION_SECRET,
+                                            HTTP_AUTHORIZATION=f"Bearer {token}")
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.json()["extensions"]["code"], code)
+                self.assertFalse(self.server.serverhistory_set.exists())
 
     def test_graphql_checkout_server_with_invalid_role(self):
         _, token = generate_user_jwt(self.user)
@@ -2047,7 +2066,8 @@ class ConcurrentServerCheckoutTests(TransactionTestCase):
         user = UserFactory()
         project = ProjectFactory()
         ProjectAssignmentFactory(operator=user, project=project)
-        server = StaticServerFactory()
+        available, _ = ServerStatusFactory._meta.model.objects.get_or_create(server_status="Available")
+        server = StaticServerFactory(server_status=available)
         unavailable, _ = ServerStatusFactory._meta.model.objects.get_or_create(server_status="Unavailable")
         role = ServerRoleFactory()
         activity = ActivityTypeFactory()
