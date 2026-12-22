@@ -1,4 +1,5 @@
 # Standard Libraries
+import json
 import logging
 import os
 from datetime import date, datetime, timedelta
@@ -206,6 +207,61 @@ class RollCodenameViewTests(TestCase):
 
 
 # Tests related to :model:`rolodex.ProjectObjective`
+
+
+class ProjectObjectiveOrderViewTests(TestCase):
+    """Tests for :view:`rolodex.ajax_update_project_objectives`."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.user = UserFactory()
+        cls.project = ProjectFactory()
+        ProjectAssignmentFactory(project=cls.project, operator=cls.user)
+        cls.original_priority = ObjectivePriorityFactory()
+        cls.new_priority = ObjectivePriorityFactory()
+        cls.first = ProjectObjectiveFactory(project=cls.project, priority=cls.original_priority, position=1)
+        cls.second = ProjectObjectiveFactory(project=cls.project, priority=cls.original_priority, position=2)
+        cls.other = ProjectObjectiveFactory(priority=cls.original_priority, position=3)
+        cls.uri = reverse("rolodex:ajax_update_objective_order")
+
+    def setUp(self):
+        self.client.force_login(self.user)
+
+    def post_order(self, order):
+        return self.client.post(
+            self.uri,
+            {
+                "project": self.project.pk,
+                "priority": f"{self.new_priority.priority}_priority",
+                "positions": json.dumps(order),
+            },
+        )
+
+    def test_invalid_objective_rejects_entire_batch(self):
+        for invalid_id in (self.other.pk, 0):
+            with self.subTest(objective_id=invalid_id):
+                response = self.post_order([str(self.second.pk), str(invalid_id), str(self.first.pk)])
+
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(
+                    response.json(), {"result": "error", "message": "Invalid objective order for this project."}
+                )
+                for position, objective in enumerate((self.first, self.second, self.other), start=1):
+                    objective.refresh_from_db()
+                    self.assertEqual(objective.position, position)
+                    self.assertEqual(objective.priority_id, self.original_priority.pk)
+
+    def test_reorders_objectives_and_ignores_non_objective_rows(self):
+        response = self.post_order(
+            [str(self.second.pk), f"ignore-{self.second.pk}", "secondary_placeholder", str(self.first.pk)]
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"result": "success"})
+        for position, objective in enumerate((self.second, self.first), start=1):
+            objective.refresh_from_db()
+            self.assertEqual(objective.position, position)
+            self.assertEqual(objective.priority_id, self.new_priority.pk)
 
 
 class ProjectObjectiveStatusUpdateViewTests(TestCase):
