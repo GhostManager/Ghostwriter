@@ -69,6 +69,7 @@
     $("#id_client").change(function () {
       var url = $('#checkout-form').attr('overwatch-url');
       var clientId = $(this).val();
+      if (!clientId) return;
       var domainId = $('#checkout-form').find('input[name="domain"]').val();
       $.ajax({
         url: url,
@@ -77,7 +78,7 @@
           'domain': domainId
         },
         success: function (data) {
-          if (data['result'] == 'warning') {
+          if ($('#id_client').val() === clientId && data['result'] == 'warning') {
             displayToastTop({type: 'warning', string: data['message'], delay: 0});
           }
         }
@@ -85,23 +86,6 @@
     });
   </script>
 
-  <!-- Script for Project Dropdown Filtering -->
-  <script>
-    $("#id_client").change(function () {
-      var url = $('#checkout-form').attr('data-projects-url');
-      var clientId = $(this).val();
-      $.ajax({
-        url: url,
-        data: {
-          'client': clientId
-        },
-        success: function (data) {
-          $('#id_project').html();
-          $('#id_project').html(data);
-        }
-      });
-    });
-  </script>
-
+  {% include "snippets/checkout_projects.html" %}
   {% include "snippets/checkout_project_dates.html" %}
 {% endblock %}

@@ -2177,6 +2177,22 @@ class CheckoutDeleteViewTests(TestCase):
         self.domain.refresh_from_db()
         self.assertEqual(self.domain.domain_status, self.domain_available)
 
+    def test_invalid_domain_registration_dates_return_validation_error(self):
+        type(self.domain).objects.filter(pk=self.domain.pk).update(expiration=self.domain.creation - timedelta(days=1))
+        _, token = generate_user_jwt(self.user)
+        response = self.client.post(
+            self.domain_uri,
+            data=self.generate_data(self.domain_checkout.pk),
+            content_type="application/json",
+            HTTP_HASURA_ACTION_SECRET=ACTION_SECRET,
+            HTTP_AUTHORIZATION=f"Bearer {token}",
+        )
+        self.assertEqual(response.status_code, 422)
+        self.assertIn("expiration date", response.json()["message"])
+        self.domain_checkout.refresh_from_db()
+        self.domain.refresh_from_db()
+        self.assertEqual(self.domain.domain_status, self.domain_unavailable)
+
     def test_deleting_older_server_history_preserves_current_checkout(self):
         for offset in (0, 1):
             with self.subTest(days=offset):

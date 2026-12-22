@@ -10,6 +10,7 @@ from django import forms
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core import serializers
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Case, DateField, OuterRef, Q, Subquery, When
 from django.http import HttpResponse, HttpResponseRedirect, JsonResponse
@@ -257,7 +258,10 @@ class DomainRelease(RoleBasedAccessControlMixin, SingleObjectMixin, View):
                     {"result": "error", "message": "Delete this checkout to cancel it before it starts."}, status=409
                 )
             domain_instance.domain_status = DomainStatus.objects.get(domain_status="Available")
-            domain_instance.save(update_fields=["domain_status"])
+            try:
+                domain_instance.save(update_fields=["domain_status"])
+            except ValidationError as error:
+                return JsonResponse({"result": "error", "message": " ".join(error.messages)}, status=422)
             if current.end_date > date.today():
                 current.end_date = date.today()
                 current.save(update_fields=["end_date"])
@@ -1217,13 +1221,15 @@ class HistoryDelete(RoleBasedAccessControlMixin, DeleteView):
         messages.error(self.request, "You do not have permission to access that.")
         return redirect("home:dashboard")
 
-    def get_success_url(self):
-        messages.warning(
-            self.request,
-            "Domain history successfully deleted!",
-            extra_tags="alert-warning",
-        )
-        return "{}#history".format(reverse("shepherd:domain_detail", kwargs={"pk": self.object.domain.id}))
+    def form_valid(self, form):
+        destination = reverse("shepherd:domain_detail", kwargs={"pk": self.object.domain_id}) + "#history"
+        try:
+            self.object.delete()
+        except ValidationError as error:
+            messages.error(self.request, " ".join(error.messages))
+        else:
+            messages.warning(self.request, "Domain history successfully deleted!", extra_tags="alert-warning")
+        return redirect(destination)
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)

@@ -649,7 +649,13 @@ class HasuraCheckoutDeleteView(JwtRequiredMixin, HasuraActionView):
             )
         if instance.project_id is not None and instance.project.user_can_edit(self.user_obj):
             # Delete the checkout which triggers the ``pre_delete`` signal
-            instance.delete()
+            try:
+                instance.delete()
+            except ValidationError as error:
+                return JsonResponse(
+                    utils.generate_hasura_error_payload(" ".join(error.messages), "ValidationError"),
+                    status=422,
+                )
             data = {
                 "result": "success",
             }

@@ -42,3 +42,35 @@ test("checkout dates follow the latest selection and preserve manual edits", () 
         window.close();
     }
 });
+
+test("changing or clearing the client discards stale project choices", () => {
+    const window = new Window({ settings: { enableJavaScriptEvaluation: true } });
+    try {
+        window.document.body.innerHTML = `
+            <form id="checkout-form" data-projects-url="/projects/">
+                <select id="id_client"><option></option><option>A</option><option>B</option></select>
+                <select id="id_project"><option>Old project</option></select>
+            </form>`;
+        window.eval(read("../../ghostwriter/static/js/jquery-3.6.1.min.js"));
+        const $ = window.jQuery;
+        const replies = [];
+        $.get = (_url, _params, callback) => replies.push(callback);
+        const template = read("../../ghostwriter/shepherd/templates/snippets/checkout_projects.html");
+        window.eval(template.replace(/<\/?script>/g, ""));
+        const select = (client) => $("#id_client").val(client).trigger("change");
+        const options = () => $("#id_project option").map((_, item) => item.value).get().join(",");
+        select("A");
+        assert.equal(options(), "");
+        select("B");
+        replies[1]("<option>B project</option>");
+        replies[0]("<option>A project</option>");
+        assert.equal(options(), "B project");
+        select("A");
+        select("");
+        replies[2]("<option>A project</option>");
+        assert.equal(options(), "");
+        assert.equal(replies.length, 3);
+    } finally {
+        window.close();
+    }
+});

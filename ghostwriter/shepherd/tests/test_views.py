@@ -1721,6 +1721,21 @@ class DomainReleaseViewTests(TestCase):
         self.assertNotEqual(self.domain.domain_status, self.available_status)
         self.assertEqual(self.checkout.end_date, self.end_date)
 
+    def test_invalid_registration_dates_preserve_reservation_on_release_and_delete(self):
+        Domain.objects.filter(pk=self.domain.pk).update(expiration=self.domain.creation - timedelta(days=1))
+        response = self.client_auth.post(self.uri)
+        self.assertEqual(response.status_code, 422)
+        self.assertIn("expiration date", response.json()["message"])
+        response = self.client_auth.post(reverse("shepherd:history_delete", args=[self.checkout.pk]))
+        self.assertRedirects(response, self.domain.get_absolute_url() + "#history", fetch_redirect_response=False)
+        notices = list(get_messages(response.wsgi_request))
+        self.assertEqual(len(notices), 1)
+        self.assertIn("expiration date", str(notices[0]))
+        self.checkout.refresh_from_db()
+        self.domain.refresh_from_db()
+        self.assertEqual(self.checkout.end_date, self.end_date)
+        self.assertEqual(self.domain.domain_status, self.unavailable_status)
+
     def test_overdue_checkout_appears_in_my_assets_until_released(self):
         overdue_date = date.today() - timedelta(days=1)
         History.objects.filter(pk=self.checkout.pk).update(end_date=overdue_date)
