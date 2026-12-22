@@ -458,6 +458,12 @@ class History(models.Model):
         ordering = ["client", "domain", "activity_type", "start_date"]
         verbose_name = "Domain history"
         verbose_name_plural = "Domain history"
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(start_date__lte=models.F("end_date")),
+                name="shepherd_history_ordered_dates",
+            ),
+        ]
 
     def get_absolute_url(self):
         return reverse("shepherd:history_update", args=[str(self.id)])
@@ -679,6 +685,12 @@ class ServerHistory(models.Model):
         ordering = ["client", "server"]
         verbose_name = "Server history"
         verbose_name_plural = "Server history"
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(start_date__lte=models.F("end_date")),
+                name="shepherd_serverhistory_ordered_dates",
+            ),
+        ]
 
     def get_absolute_url(self):
         return reverse("shepherd:server_history_update", args=[str(self.id)])

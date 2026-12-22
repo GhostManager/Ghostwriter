@@ -202,7 +202,7 @@ class DomainOverwatchViewTests(TestCase):
         cls.client_org = ClientFactory()
         cls.domain = DomainFactory()
         cls.unused_domain = DomainFactory()
-        cls.checkout = HistoryFactory(client=cls.client_org, domain=cls.domain)
+        cls.checkout = HistoryFactory(project__client=cls.client_org, domain=cls.domain)
         cls.user = UserFactory(password=PASSWORD)
         cls.mgr_user = UserFactory(password=PASSWORD, role="manager")
         cls.uri = reverse("shepherd:ajax_domain_overwatch")

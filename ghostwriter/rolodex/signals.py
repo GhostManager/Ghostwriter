@@ -107,9 +107,6 @@ def update_project(sender, instance, **kwargs):
         if instance.initial_start_date != instance.start_date or instance.initial_end_date != instance.end_date:
             logger.info("Project dates have changed so adjusting domain and server checkouts")
 
-            domain_checkouts = History.objects.filter(project=instance)
-            server_checkouts = ServerHistory.objects.filter(project=instance)
-
             today = date.today()
 
             start_date_delta = (instance.initial_start_date - instance.start_date).days
@@ -153,21 +150,12 @@ the start date and {abs(end_date_delta)} days for the end date.",
                         "Attempt to send a Slack notification returned an error: %s",
                         err,
                     )
-            for entry in domain_checkouts:
-                # Don't adjust checkouts that are in the past
-                if entry.end_date > today:
-                    if start_date_delta != 0:
-                        entry.start_date = entry.start_date - timedelta(days=start_date_delta)
-
-                    if end_date_delta != 0:
-                        entry.end_date = entry.end_date - timedelta(days=end_date_delta)
-                    entry.save()
-
-            for entry in server_checkouts:
-                if entry.end_date > today:
-                    if start_date_delta != 0:
-                        entry.start_date = entry.start_date - timedelta(days=start_date_delta)
-
-                    if end_date_delta != 0:
-                        entry.end_date = entry.end_date - timedelta(days=end_date_delta)
-                    entry.save()
+            for model in (History, ServerHistory):
+                for entry in model.objects.filter(project=instance, end_date__gt=today):
+                    entry.start_date -= timedelta(days=start_date_delta)
+                    entry.end_date -= timedelta(days=end_date_delta)
+                    if entry.start_date > entry.end_date:
+                        # A shortened project can squeeze a checkout down to a single day.
+                        anchor = entry.start_date if start_date_delta == 0 else entry.end_date
+                        entry.start_date = entry.end_date = min(max(anchor, instance.start_date), instance.end_date)
+                    entry.save(update_fields=["start_date", "end_date"])

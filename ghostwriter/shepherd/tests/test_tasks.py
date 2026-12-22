@@ -806,7 +806,8 @@ class DomainHealthTaskTests(TestCase):
         for checkout_project, channels in ((checkout.project, [None]), (project, [None, "#assessment"])):
             with self.subTest(project=checkout_project):
                 checkout.project = checkout_project
-                checkout.save(update_fields=["project"])
+                checkout.client = checkout_project.client
+                checkout.save(update_fields=["project", "client"])
                 mock_slack.reset_mock()
                 Domain.objects.filter(pk=self.domain.pk).update(health_status=self.healthy_status)
 

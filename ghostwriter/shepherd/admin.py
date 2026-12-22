@@ -1,6 +1,7 @@
 """This contains customizations for displaying the Shepherd application models in the admin panel."""
 
 # Django Imports
+from django import forms
 from django.contrib import admin
 from django.db import transaction
 
@@ -76,8 +77,19 @@ class DomainServerConnectionAdmin(admin.ModelAdmin):
     )
 
 
+class CheckoutAdminForm(forms.ModelForm):
+    def clean(self):
+        data = super().clean()
+        client = data.get("client")
+        project = data.get("project")
+        if client and project and client.pk != project.client_id:
+            self.add_error("client", "Select the client that owns this project.")
+        return data
+
+
 @admin.register(History)
 class HistoryAdmin(admin.ModelAdmin):
+    form = CheckoutAdminForm
     list_display = ("domain", "client", "activity_type", "start_date", "end_date")
     list_filter = ("activity_type", "client")
     list_display_links = ("domain", "client")
@@ -226,6 +238,7 @@ class HealthStatusAdmin(admin.ModelAdmin):
 
 @admin.register(ServerHistory)
 class ServerHistoryRoleAdmin(admin.ModelAdmin):
+    form = CheckoutAdminForm
     list_display = (
         "server_name",
         "ip_address",

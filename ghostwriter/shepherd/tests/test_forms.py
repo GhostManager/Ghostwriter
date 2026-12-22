@@ -187,10 +187,9 @@ class CheckoutFormTests(TestCase):
             client=self.project.client,
             project=self.project,
             domain=self.domain,
-            start_date=start_date,
-            end_date=end_date,
         )
-        form = self.form_data(**checkout.__dict__, user=self.user)
+        data = dict(checkout.__dict__, start_date=start_date, end_date=end_date)
+        form = self.form_data(**data, user=self.user)
         errors = form["end_date"].errors.as_data()
 
         self.assertEqual(len(errors), 1)
@@ -836,10 +835,9 @@ class ServerCheckoutFormTests(TestCase):
             client=self.project.client,
             project=self.project,
             server=self.server,
-            start_date=start_date,
-            end_date=end_date,
         )
-        form = self.form_data(**checkout.__dict__, user=self.user)
+        data = dict(checkout.__dict__, start_date=start_date, end_date=end_date)
+        form = self.form_data(**data, user=self.user)
         errors = form["end_date"].errors.as_data()
 
         self.assertEqual(len(errors), 1)

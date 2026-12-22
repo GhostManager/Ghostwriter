@@ -1,6 +1,10 @@
-"""Upgrade and permission checks for checkout records created before projects were required."""
+"""Checkout integrity, upgrade, and permission regression tests."""
+
+from datetime import date, timedelta
 
 from django.conf import settings
+from django.contrib import admin
+from django.forms import modelform_factory
 from django.db import IntegrityError, connection, transaction
 from django.db.migrations.executor import MigrationExecutor
 from django.test import TransactionTestCase
@@ -67,3 +71,69 @@ class RequiredCheckoutProjectsTests(TransactionTestCase):
                 with self.assertRaises(IntegrityError), transaction.atomic():
                     records.update(project_id=None)
                 self.assertTrue(records.filter(project=project).exists())
+
+
+class CheckoutIntegrityTests(TransactionTestCase):
+    def test_project_shortening_keeps_short_checkouts_inside_new_schedule(self):
+        today = date.today()
+        project = ProjectFactory(start_date=today, end_date=today + timedelta(days=30))
+        start = today + timedelta(days=5)
+        rows = [
+            factory(project=project, start_date=start, end_date=start + timedelta(days=1))
+            for factory in (HistoryFactory, ServerHistoryFactory)
+        ]
+        project.end_date = today + timedelta(days=10)
+        project.save()
+        for row in rows:
+            row.refresh_from_db()
+            self.assertEqual((row.start_date, row.end_date), (start, start))
+
+    def test_direct_updates_enforce_dates_and_project_client(self):
+        other = ProjectFactory()
+        project = ProjectFactory()
+        for factory in (HistoryFactory, ServerHistoryFactory):
+            row = factory(project=project)
+            records = type(row).objects.filter(pk=row.pk)
+            for edit in (
+                {"end_date": row.start_date - timedelta(days=1)},
+                {"start_date": row.end_date + timedelta(days=1)},
+                {"client": other.client},
+                {"project": other},
+            ):
+                with self.subTest(factory=factory, edit=edit), self.assertRaises(IntegrityError), transaction.atomic():
+                    records.update(**edit)
+            records.update(start_date=row.end_date, project=other, client=other.client)
+
+        type(other).objects.filter(pk=other.pk).update(client=project.client)
+        for factory in (HistoryFactory, ServerHistoryFactory):
+            self.assertTrue(factory._meta.model.objects.filter(project=other, client=project.client).exists())
+
+    def test_admin_forms_report_mismatched_client(self):
+        project = ProjectFactory()
+        other = ProjectFactory()
+        for factory in (HistoryFactory, ServerHistoryFactory):
+            model = factory._meta.model
+            form_class = modelform_factory(
+                model, form=admin.site.get_model_admin(model).form, fields=("project", "client")
+            )
+            form = form_class(data={"project": project.pk, "client": other.client_id})
+            self.assertEqual(set(form.errors), {"client"})
+
+    def test_upgrade_repairs_clients_after_invalid_dates_are_corrected(self):
+        executor = MigrationExecutor(connection)
+        latest = executor.loader.graph.leaf_nodes()
+        executor.migrate([("shepherd", "0066_require_checkout_projects")])
+        self.addCleanup(lambda: MigrationExecutor(connection).migrate(latest))
+        project = ProjectFactory()
+        other = ProjectFactory()
+        for factory in (HistoryFactory, ServerHistoryFactory):
+            row = factory(project=project, client=other.client)
+            records = type(row).objects.filter(pk=row.pk)
+            self.addCleanup(records.update, end_date=row.end_date)
+            records.update(end_date=row.start_date - timedelta(days=1))
+            with self.assertRaisesRegex(RuntimeError, f"{type(row).__name__} checkouts"):
+                MigrationExecutor(connection).migrate(latest)
+            records.update(end_date=row.end_date)
+        MigrationExecutor(connection).migrate(latest)
+        for factory in (HistoryFactory, ServerHistoryFactory):
+            self.assertTrue(factory._meta.model.objects.filter(project=project, client=project.client).exists())
