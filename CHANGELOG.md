@@ -40,6 +40,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   * It rechecks active burned domains and can restore rehabilitated domains after a clean report
   * Missing or inconclusive reports preserve existing health status
   * After a 404, scheduled and individual checks wait seven days before requesting the report again
+* New domain and static server checkouts reject completed projects in both the web forms and GraphQL
+* Changed the domain checkout to be consistent with the GraphQL endpoint and show only projects with direct assignments
+  * Previously, a user would see all projects to which they have access
+  * Now, users will only see projects to which they are directly assigned as a team member
 
 ### Fixed
 
