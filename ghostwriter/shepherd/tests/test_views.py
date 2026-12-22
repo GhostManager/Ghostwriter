@@ -2791,10 +2791,12 @@ class UserAssetsViewTests(TestCase):
         domain_status = DomainStatusFactory(domain_status="Unavailable")
         server_status = ServerStatusFactory(server_status="Unavailable")
 
+        cls.project = ProjectFactory()
+        ProjectAssignmentFactory(project=cls.project, operator=cls.user)
         for _ in range(3):
-            HistoryFactory(operator=cls.user, domain=DomainFactory(domain_status=domain_status))
+            HistoryFactory(project=cls.project, operator=cls.user, domain=DomainFactory(domain_status=domain_status))
             ServerHistoryFactory(
-                operator=cls.user,
+                project=cls.project, operator=cls.user,
                 server=StaticServerFactory(server_status=server_status),
             )
 
@@ -2825,6 +2827,34 @@ class UserAssetsViewTests(TestCase):
         self.assertContains(response, 'class="table-row-actions"', count=6)
         self.assertContains(response, "table-primary-link", count=12)
         self.assertNotContains(response, 'class="dropdown-menu-btn-table"')
+
+    def test_revoked_access_hides_latest_checkout_and_its_predecessor(self):
+        project = ProjectFactory()
+        assignment = ProjectAssignmentFactory(operator=self.user, project=project)
+        domain = HistoryFactory(operator=self.user, domain=self.domains_qs.first().domain, project=project)
+        server = ServerHistoryFactory(operator=self.user, server=self.servers_qs.first().server, project=project)
+        page = self.client_auth.get(self.uri)
+        self.assertIn(domain, page.context["domains"])
+        self.assertIn(server, page.context["servers"])
+        assignment.delete()
+        page = self.client_auth.get(self.uri)
+        self.assertFalse(page.context["domains"].filter(domain=domain.domain).exists())
+        self.assertFalse(page.context["servers"].filter(server=server.server).exists())
+        for name, checkout in (("ajax_domain_release", domain), ("ajax_server_release", server)):
+            self.assertEqual(self.client_auth.post(reverse("shepherd:" + name, args=[checkout.pk])).status_code, 403)
+
+    def test_projectless_checkouts_are_hidden_and_release_is_denied(self):
+        for key, name, checkout in (
+            ("domains", "ajax_domain_release", self.domains_qs.first()),
+            ("servers", "ajax_server_release", self.servers_qs.first()),
+        ):
+            with self.subTest(asset=key):
+                checkout.project = None
+                checkout.save(update_fields=["project"])
+                page = self.client_auth.get(self.uri)
+                self.assertNotIn(checkout, page.context[key])
+                response = self.client_auth.post(reverse("shepherd:" + name, args=[checkout.pk]))
+                self.assertEqual(response.status_code, 403)
 
     def test_custom_context_exists(self):
         response = self.client_auth.get(self.uri)

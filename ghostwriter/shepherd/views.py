@@ -233,7 +233,7 @@ class DomainRelease(RoleBasedAccessControlMixin, SingleObjectMixin, View):
 
     def test_func(self):
         obj = self.get_object()
-        return self.request.user == obj.operator and obj.project.user_can_edit(self.request.user)
+        return obj.project_id is not None and self.request.user == obj.operator and obj.project.user_can_edit(self.request.user)
 
     def handle_no_permission(self):
         return ForbiddenJsonResponse(
@@ -292,7 +292,7 @@ class ServerRelease(RoleBasedAccessControlMixin, SingleObjectMixin, View):
 
     def test_func(self):
         obj = self.get_object()
-        return self.request.user == obj.operator and obj.project.user_can_edit(self.request.user)
+        return obj.project_id is not None and self.request.user == obj.operator and obj.project.user_can_edit(self.request.user)
 
     def handle_no_permission(self):
         return ForbiddenJsonResponse(
@@ -598,23 +598,22 @@ def user_assets(request):
 
     :template:`checkouts_for_user.html`
     """
-    # Fetch the domain history for the current user
-    latest = History.objects.filter(domain_id=OuterRef("domain_id")).order_by("-pk")
+    projects = Project.for_user(request.user)
+    # Select the latest checkout before filtering by operator and current project access.
+    latest_domain = History.objects.filter(domain_id=OuterRef("domain_id")).order_by("-pk")
     domains = History.objects.filter(
-        pk=Subquery(latest.values("pk")[:1]),
+        pk=Subquery(latest_domain.values("pk")[:1]),
         domain__domain_status__domain_status="Unavailable",
         operator=request.user,
+        project__in=projects,
     ).select_related("domain__health_status", "project", "client", "activity_type")
-    # Fetch the server history for the current user
-    servers = []
-    unavailable_servers = StaticServer.objects.select_related("server_status").filter(
-        server_status__server_status="Unavailable"
-    )
-    for server in unavailable_servers:
-        server_history = server.latest_checkout()
-        if server_history:
-            if server_history.operator == request.user:
-                servers.append(server_history)
+    latest_server = ServerHistory.objects.filter(server_id=OuterRef("server_id")).order_by("-pk")
+    servers = ServerHistory.objects.filter(
+        pk=Subquery(latest_server.values("pk")[:1]),
+        server__server_status__server_status="Unavailable",
+        operator=request.user,
+        project__in=projects,
+    ).select_related("server", "project", "client", "activity_type", "server_role")
     # Pass the context on to the custom HTML
     context = {"domains": domains, "servers": servers}
     return render(request, "shepherd/checkouts_for_user.html", context)

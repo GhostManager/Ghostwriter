@@ -69,12 +69,11 @@
               </tbody>
             </table>
           </div>
-        {% else %}
-          <div class="empty-state">
+        {% endif %}
+          <div class="empty-state{% if domains %} d-none{% endif %}">
             <p class="empty-state-title">No active domains</p>
             <p class="empty-state-description">Domains checked out to you will appear here until they are released.</p>
           </div>
-        {% endif %}
       </section>
 
       <section class="detail-panel active-assets-panel" aria-labelledby="active-servers-heading">
@@ -128,12 +127,11 @@
               </tbody>
             </table>
           </div>
-        {% else %}
-          <div class="empty-state">
+        {% endif %}
+          <div class="empty-state{% if servers %} d-none{% endif %}">
             <p class="empty-state-title">No active servers</p>
             <p class="empty-state-description">Servers checked out to you will appear here until they are released.</p>
           </div>
-        {% endif %}
       </section>
     </div>
   </div>
@@ -167,8 +165,17 @@
         data: { asset: assetId },
         success: function (data) {
           if (data.result === 'success') {
+            const $table = $row.closest('table');
+            const $panel = $table.closest('.active-assets-panel');
             $row.remove();
-            $action.closest('table').trigger('update');
+            const remaining = $table.find('tbody tr').length;
+            $panel.find('.active-assets-count').text(remaining);
+            if (remaining) {
+              $table.trigger('update');
+            } else {
+              $table.closest('.data-table-frame').remove();
+              $panel.find('.empty-state').removeClass('d-none');
+            }
           } else {
             $action.prop('disabled', false);
           }
