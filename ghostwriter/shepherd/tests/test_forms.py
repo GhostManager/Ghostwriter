@@ -146,6 +146,29 @@ class CheckoutFormTests(TestCase):
         form = self.form_data(**checkout.__dict__, user=self.user)
         self.assertTrue(form.is_valid())
 
+    def test_project_choices_require_project_access(self):
+        ProjectFactory(client=self.project.client)
+        checkout = HistoryFactory(client=self.project.client, project=self.project, domain=self.domain)
+        forms = (
+            self.form_data(**checkout.__dict__, user=self.user),
+            CheckoutForm(user=self.user, instance=checkout),
+        )
+        for form in forms:
+            with self.subTest(bound=form.is_bound):
+                self.assertQuerySetEqual(form.fields["project"].queryset, [self.project])
+
+    def test_completed_project_is_allowed_only_when_editing_checkout(self):
+        self.project.complete = True
+        self.project.save(update_fields=["complete"])
+        checkout = HistoryFactory(client=self.project.client, project=self.project, domain=self.domain)
+        form = self.form_data(**checkout.__dict__, user=self.user)
+
+        self.assertFalse(form.is_valid())
+        self.assertTrue(form.has_error("project", "invalid_choice"))
+
+        edit_form = CheckoutForm(user=self.user, instance=checkout, data=form.data)
+        self.assertTrue(edit_form.is_valid(), edit_form.errors)
+
     def test_invalid_dates(self):
         end_date = date.today()
         start_date = date.today() + timedelta(days=20)
@@ -725,6 +748,29 @@ class ServerCheckoutFormTests(TestCase):
 
         form = self.form_data(**checkout.__dict__, user=self.user)
         self.assertTrue(form.is_valid())
+
+    def test_project_choices_require_project_access(self):
+        ProjectFactory(client=self.project.client)
+        checkout = ServerHistoryFactory(client=self.project.client, project=self.project, server=self.server)
+        forms = (
+            self.form_data(**checkout.__dict__, user=self.user),
+            ServerCheckoutForm(user=self.user, instance=checkout),
+        )
+        for form in forms:
+            with self.subTest(bound=form.is_bound):
+                self.assertQuerySetEqual(form.fields["project"].queryset, [self.project])
+
+    def test_completed_project_is_allowed_only_when_editing_checkout(self):
+        self.project.complete = True
+        self.project.save(update_fields=["complete"])
+        checkout = ServerHistoryFactory(client=self.project.client, project=self.project, server=self.server)
+        form = self.form_data(**checkout.__dict__, user=self.user)
+
+        self.assertFalse(form.is_valid())
+        self.assertTrue(form.has_error("project", "invalid_choice"))
+
+        edit_form = ServerCheckoutForm(user=self.user, instance=checkout, data=form.data)
+        self.assertTrue(edit_form.is_valid(), edit_form.errors)
 
     def test_invalid_dates(self):
         end_date = date.today()

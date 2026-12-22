@@ -1881,6 +1881,41 @@ class HasuraCheckoutTests(TestCase):
         }
         self.assertJSONEqual(force_str(response.content), result)
 
+    def test_graphql_checkout_rejects_completed_project(self):
+        self.project.complete = True
+        self.project.save(update_fields=["complete"])
+        server_status_id = self.server.server_status_id
+        _, token = generate_user_jwt(self.user)
+        domain_data = self.generate_domain_data(self.project.pk, self.domain.pk, self.activity.pk)
+        server_data = self.generate_server_data(
+            self.project.pk, self.server.pk, self.activity.pk, self.server_role.pk
+        )
+
+        for uri, data in ((self.domain_uri, domain_data), (self.server_uri, server_data)):
+            with self.subTest(uri=uri):
+                response = self.client.post(
+                    uri,
+                    data=data,
+                    content_type="application/json",
+                    HTTP_HASURA_ACTION_SECRET=ACTION_SECRET,
+                    HTTP_AUTHORIZATION=f"Bearer {token}",
+                )
+                self.assertEqual(response.status_code, 400)
+                self.assertJSONEqual(
+                    response.content,
+                    {
+                        "message": "Cannot check out infrastructure to a completed project",
+                        "extensions": {"code": "ProjectComplete"},
+                    },
+                )
+
+        self.domain.refresh_from_db()
+        self.server.refresh_from_db()
+        self.assertEqual(self.domain.domain_status, self.domain_available)
+        self.assertEqual(self.server.server_status_id, server_status_id)
+        self.assertFalse(self.domain.history_set.exists())
+        self.assertFalse(self.server.serverhistory_set.exists())
+
     def test_graphql_checkout_unavailable_domain(self):
         _, token = generate_user_jwt(self.user)
         data = self.generate_domain_data(

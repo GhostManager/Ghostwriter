@@ -522,6 +522,13 @@ class HasuraCheckoutView(JwtRequiredMixin, HasuraActionView):
                 status=401,
             )
         if self.project.user_can_edit(self.user_obj):
+            if self.project.complete:
+                return JsonResponse(
+                    utils.generate_hasura_error_payload(
+                        "Cannot check out infrastructure to a completed project", "ProjectComplete"
+                    ),
+                    status=400,
+                )
             # Get the target object – :model:`shepherd.Domain` or :model:`shepherd.StaticServer``
             if "domainId" in self.input:
                 object_id = self.input["domainId"]

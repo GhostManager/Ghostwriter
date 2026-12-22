@@ -534,15 +534,20 @@ class ServerCheckoutForm(forms.ModelForm):
             ),
         )
 
-        # Prevent "not one of the valid options" errors from AJAX project filtering
+        # Limit project choices to the selected client and the user's editable projects.
+        projects = Project.user_editable(user)
+        if self.instance.pk is None:
+            projects = projects.filter(complete=False)
         if "client" in self.data:
             try:
                 client_id = int(self.data.get("client"))
-                self.fields["project"].queryset = Project.objects.filter(client_id=client_id).order_by("codename")
+                self.fields["project"].queryset = projects.filter(client_id=client_id).order_by("codename").distinct()
             except (ValueError, TypeError):  # pragma: no cover
                 pass
         elif self.instance.pk:
-            self.fields["project"].queryset = self.instance.client.project_set.order_by("codename")
+            self.fields["project"].queryset = (
+                projects.filter(client_id=self.instance.client_id).order_by("codename").distinct()
+            )
 
     def clean_end_date(self):
         end_date = self.cleaned_data["end_date"]
