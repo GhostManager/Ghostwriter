@@ -74,6 +74,38 @@ class RequiredCheckoutProjectsTests(TransactionTestCase):
 
 
 class CheckoutIntegrityTests(TransactionTestCase):
+    def test_last_day_extension_updates_only_still_reserved_assets(self):
+        today = date.today()
+        project = ProjectFactory(end_date=today)
+        other = ProjectFactory()
+        active = []
+        historical = []
+        for factory, asset_field, make_asset, make_status in (
+            (HistoryFactory, "domain", DomainFactory, DomainStatusFactory),
+            (ServerHistoryFactory, "server", StaticServerFactory, ServerStatusFactory),
+        ):
+            status_field = f"{asset_field}_status"
+            unavailable = make_status(**{status_field: "Unavailable"})
+            available = make_status(**{status_field: "Available"})
+            for state in ("active", "released", "reassigned"):
+                asset = make_asset(**{status_field: available if state == "released" else unavailable})
+                row = factory(project=project, end_date=today, **{asset_field: asset})
+                if state == "reassigned":
+                    factory(project=other, **{asset_field: asset})
+                if state == "active":
+                    active.append(row)
+                else:
+                    historical.append(row)
+
+        project.end_date = today + timedelta(days=5)
+        project.save()
+        for row in active:
+            row.refresh_from_db()
+            self.assertEqual(row.end_date, project.end_date)
+        for row in historical:
+            row.refresh_from_db()
+            self.assertEqual(row.end_date, today)
+
     def test_project_shortening_keeps_short_checkouts_inside_new_schedule(self):
         today = date.today()
         project = ProjectFactory(start_date=today, end_date=today + timedelta(days=30))

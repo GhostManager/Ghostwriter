@@ -5,6 +5,7 @@ import logging
 from datetime import date, timedelta
 
 # Django Imports
+from django.db.models import Exists, OuterRef, Q
 from django.db.models.signals import post_save, pre_save
 from django.dispatch import receiver
 
@@ -150,8 +151,14 @@ the start date and {abs(end_date_delta)} days for the end date.",
                         "Attempt to send a Slack notification returned an error: %s",
                         err,
                     )
-            for model in (History, ServerHistory):
-                for entry in model.objects.filter(project=instance, end_date__gt=today):
+            for model, asset, status in (
+                (History, "domain_id", "domain__domain_status__domain_status"),
+                (ServerHistory, "server_id", "server__server_status__server_status"),
+            ):
+                newer = model.objects.filter(**{asset: OuterRef(asset)}, pk__gt=OuterRef("pk"))
+                # A checkout ending today may already have been released or superseded.
+                active_today = Q(end_date=today, **{status: "Unavailable"}) & ~Exists(newer)
+                for entry in model.objects.filter(Q(end_date__gt=today) | active_today, project=instance):
                     entry.start_date -= timedelta(days=start_date_delta)
                     entry.end_date -= timedelta(days=end_date_delta)
                     if entry.start_date > entry.end_date:
