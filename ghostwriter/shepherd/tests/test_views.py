@@ -2843,19 +2843,6 @@ class UserAssetsViewTests(TestCase):
         for name, checkout in (("ajax_domain_release", domain), ("ajax_server_release", server)):
             self.assertEqual(self.client_auth.post(reverse("shepherd:" + name, args=[checkout.pk])).status_code, 403)
 
-    def test_projectless_checkouts_are_hidden_and_release_is_denied(self):
-        for key, name, checkout in (
-            ("domains", "ajax_domain_release", self.domains_qs.first()),
-            ("servers", "ajax_server_release", self.servers_qs.first()),
-        ):
-            with self.subTest(asset=key):
-                checkout.project = None
-                checkout.save(update_fields=["project"])
-                page = self.client_auth.get(self.uri)
-                self.assertNotIn(checkout, page.context[key])
-                response = self.client_auth.post(reverse("shepherd:" + name, args=[checkout.pk]))
-                self.assertEqual(response.status_code, 403)
-
     def test_custom_context_exists(self):
         response = self.client_auth.get(self.uri)
         self.assertIn("domains", response.context)

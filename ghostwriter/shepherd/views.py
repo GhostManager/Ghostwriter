@@ -1150,7 +1150,8 @@ class HistoryUpdate(RoleBasedAccessControlMixin, UpdateView):
     template_name = "shepherd/checkout.html"
 
     def test_func(self):
-        return self.get_object().project.user_can_edit(self.request.user)
+        checkout = self.get_object()
+        return checkout.project_id is not None and checkout.project.user_can_edit(self.request.user)
 
     def handle_no_permission(self):
         messages.error(self.request, "You do not have permission to access that.")
@@ -1206,7 +1207,8 @@ class HistoryDelete(RoleBasedAccessControlMixin, DeleteView):
     template_name = "confirm_delete.html"
 
     def test_func(self):
-        return self.get_object().project.user_can_edit(self.request.user)
+        checkout = self.get_object()
+        return checkout.project_id is not None and checkout.project.user_can_edit(self.request.user)
 
     def handle_no_permission(self):
         messages.error(self.request, "You do not have permission to access that.")
@@ -1609,7 +1611,8 @@ class ServerHistoryUpdate(RoleBasedAccessControlMixin, UpdateView):
     template_name = "shepherd/server_checkout.html"
 
     def test_func(self):
-        return self.get_object().project.user_can_edit(self.request.user)
+        checkout = self.get_object()
+        return checkout.project_id is not None and checkout.project.user_can_edit(self.request.user)
 
     def handle_no_permission(self):
         messages.error(self.request, "You do not have permission to access that.")
@@ -1665,7 +1668,8 @@ class ServerHistoryDelete(RoleBasedAccessControlMixin, DeleteView):
     success_url = reverse_lazy("shepherd:domains")
 
     def test_func(self):
-        return self.get_object().project.user_can_edit(self.request.user)
+        checkout = self.get_object()
+        return checkout.project_id is not None and checkout.project.user_can_edit(self.request.user)
 
     def handle_no_permission(self):
         messages.error(self.request, "You do not have permission to access that.")

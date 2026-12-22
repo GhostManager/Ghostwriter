@@ -70,8 +70,6 @@ class ServerInventoryTaskTests(TestCase):
     def test_monitor_routes_only_to_current_project(self, slack_class, scanner_class):
         ServerHistoryFactory(server=self.server, project=ProjectFactory(slack_channel="current-project"))
         StaticServerFactory(server_status=self.unavailable)
-        unassigned = StaticServerFactory(server_status=self.unavailable)
-        ServerHistoryFactory(server=unassigned, project=None)
         scanner = scanner_class.return_value
         scanner.all_hosts.return_value = ["192.0.2.1"]
         host = MagicMock()
@@ -800,12 +798,12 @@ class DomainHealthTaskTests(TestCase):
     @patch("ghostwriter.modules.review.DomainReview.session.get")
     def test_burn_alert_uses_default_channel_and_any_current_checkout_project(self, mock_get, mock_slack):
         Domain.objects.filter(pk=self.domain.pk).update(domain_status=DomainStatusFactory(domain_status="Unavailable"))
-        checkout = HistoryFactory(domain=self.domain, project=None)
+        checkout = HistoryFactory(domain=self.domain, project=ProjectFactory(slack_channel=""))
         project = ProjectFactory(slack_channel="#assessment")
         report = {"categories": {"Vendor": "Phishing"}}
         mock_get.return_value = Mock(ok=True, json=Mock(return_value={"data": {"attributes": report}}))
 
-        for checkout_project, channels in ((None, [None]), (project, [None, "#assessment"])):
+        for checkout_project, channels in ((checkout.project, [None]), (project, [None, "#assessment"])):
             with self.subTest(project=checkout_project):
                 checkout.project = checkout_project
                 checkout.save(update_fields=["project"])

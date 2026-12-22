@@ -438,7 +438,6 @@ class History(models.Model):
     project = models.ForeignKey(
         "rolodex.Project",
         on_delete=models.CASCADE,
-        null=True,
         help_text="Select the project associated with the checkout - this field will populate after you select a client above",
     )
     operator = models.ForeignKey(
@@ -654,7 +653,6 @@ class ServerHistory(models.Model):
     project = models.ForeignKey(
         "rolodex.Project",
         on_delete=models.CASCADE,
-        null=True,
         help_text="Select the project associated with the checkout - this field will populate after you select a client above",
     )
     operator = models.ForeignKey(

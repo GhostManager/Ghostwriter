@@ -27,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+* Domain and static server checkouts require a project. If existing checkout rows are missing a project, migration 0066 reports their counts and sample IDs. Assign the correct projects before retrying the migration.
+
 * **Breaking GraphQL change.** Clients using the `user` or `manager` role must use `checkoutServer` in place of `insert_serverCheckout` and `insert_serverCheckout_one` to create server checkouts.
 
 * **Breaking GraphQL change.** Clients using the `user` or `manager` role must use `uploadEvidence` in place of `insert_evidence` and `insert_evidence_one`
