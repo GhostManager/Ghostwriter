@@ -1761,6 +1761,9 @@ class ProjectDetailView(RoleBasedAccessControlMixin, DetailView):
         ctx = super().get_context_data(object=object, **kwargs)
         ctx["project_extra_fields_spec"] = ExtraFieldSpec.objects.filter(target_model=Project._meta.label)
         ctx["project_status"] = get_project_status_presentation(object)
+        ctx["can_associate_domain_and_server"] = object.history_set.exists() and (
+            object.serverhistory_set.exists() or object.transientserver_set.exists()
+        )
         ctx["can_edit_project"] = object.user_can_edit(self.request.user)
         ctx["export_templates"] = ReportTemplate.objects.filter(
             Q(doc_type__doc_type__iexact="project_docx") | Q(doc_type__doc_type__iexact="pptx")

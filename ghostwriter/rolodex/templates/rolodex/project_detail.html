@@ -1048,12 +1048,12 @@
             <h5>Domain and Server Connections</h5>
             <p class="content-section-intro">Associate project domains and subdomains with the servers that handle their traffic.</p>
           </div>
-          {% if project.transientserver_set.all or project.serverhistory_set.all and project.history_set.all %}
+          {% if can_associate_domain_and_server %}
             <a class="icon add-icon btn btn-primary btn-sm" href="{% url 'shepherd:link_create' project.id %}">Associate Domain + Server</a>
           {% endif %}
         </header>
 
-        {% if project.transientserver_set.all or project.serverhistory_set.all and project.history_set.all %}
+        {% if can_associate_domain_and_server %}
           {% if project.domainserverconnection_set.all %}
             <div class="table-responsive data-table-frame">
               <table id="domainServerConnectionTable" class="table">

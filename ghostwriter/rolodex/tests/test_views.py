@@ -1708,6 +1708,28 @@ class ProjectDetailViewTests(TestCase):
         response = self.client_mgr.get(self.uri)
         self.assertEqual(response.status_code, 200)
 
+    def test_association_requires_domain_checkout_and_either_kind_of_server(self):
+        for server_factory in (ServerHistoryFactory, TransientServerFactory):
+            with self.subTest(server=server_factory.__name__):
+                project = ProjectFactory()
+                page = reverse("rolodex:project_detail", args=[project.pk])
+                link = reverse("shepherd:link_create", args=[project.pk])
+
+                server = server_factory(project=project)
+                response = self.client_mgr.get(page)
+                self.assertNotContains(response, link)
+                self.assertContains(response, "Connections unavailable")
+
+                HistoryFactory(project=project)
+                response = self.client_mgr.get(page)
+                self.assertContains(response, link)
+                self.assertContains(response, "No connections yet")
+
+                server.delete()
+                response = self.client_mgr.get(page)
+                self.assertNotContains(response, link)
+                self.assertContains(response, "Connections unavailable")
+
     def test_project_domain_copy_is_a_button_with_the_unicode_name(self):
         HistoryFactory(client=self.project.client, project=self.project, domain__name="xn--bcher-kva.example")
         response = self.client_mgr.get(self.uri)
