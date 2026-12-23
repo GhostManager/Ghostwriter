@@ -108,6 +108,8 @@ Unicode, Punycode, case variants, and a final dot resolve to the same record. Th
 
 The API uses `checkoutDomain` and `checkoutServer` mutations to prevent overlapping checkouts, attempts to checkout unavailable resources, and issues with bad dates. If a checkout passes all the checks, these actions also update the resource being checked out to mark them as unavailable.
 
+Both mutations require the caller to have a direct team assignment on the selected open project, including callers with the manager role.
+
 Likewise, there are matching `deleteDomainCheckout` and `deleteServerCheckout` mutations. As needed, these mutations set the domain or server back to the "available" status.
 
 #### Managing Evidence and Report Template Files

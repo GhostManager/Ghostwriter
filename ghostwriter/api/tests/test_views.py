@@ -66,6 +66,7 @@ from ghostwriter.factories import (
     ProjectAssignmentFactory,
     ProjectContactFactory,
     ProjectFactory,
+    ProjectInviteFactory,
     ProjectObjectiveFactory,
     ProjectSubtaskFactory,
     ReportFactory,
@@ -2059,6 +2060,45 @@ class HasuraCheckoutTests(TestCase):
             },
         }
         self.assertJSONEqual(force_str(response.content), result)
+
+    def test_graphql_checkout_requires_assignment_for_invitees_and_privileged_users(self):
+        project = self.other_project
+        ClientInviteFactory(client=project.client, user=self.user)
+        ProjectInviteFactory(project=project, user=self.user)
+        manager = UserFactory(role="manager")
+        admin = UserFactory(role="admin")
+        requests = (
+            (self.domain_uri, self.generate_domain_data(project.pk, self.domain.pk, self.activity.pk)),
+            (self.server_uri, self.generate_server_data(project.pk, self.server.pk, self.activity.pk, self.server_role.pk)),
+        )
+        for user in (self.user, manager, admin):
+            _, token = generate_user_jwt(user)
+            for url, data in requests:
+                with self.subTest(role=user.role, endpoint=url):
+                    response = self.client.post(
+                        url,
+                        data,
+                        content_type="application/json",
+                        HTTP_HASURA_ACTION_SECRET=ACTION_SECRET,
+                        HTTP_AUTHORIZATION=f"Bearer {token}",
+                    )
+                    self.assertEqual(response.status_code, 401)
+                    self.assertEqual(response.json()["extensions"]["code"], "Unauthorized")
+        self.assertFalse(self.domain.history_set.exists())
+        self.assertFalse(self.server.serverhistory_set.exists())
+
+        ProjectAssignmentFactory(project=project, operator=manager)
+        _, token = generate_user_jwt(manager)
+        for url, data in requests:
+            with self.subTest(endpoint=url):
+                response = self.client.post(
+                    url,
+                    data,
+                    content_type="application/json",
+                    HTTP_HASURA_ACTION_SECRET=ACTION_SECRET,
+                    HTTP_AUTHORIZATION=f"Bearer {token}",
+                )
+                self.assertEqual(response.status_code, 200)
 
 
 class ConcurrentServerCheckoutTests(TransactionTestCase):

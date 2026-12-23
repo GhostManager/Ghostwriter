@@ -28,7 +28,6 @@ from django_q.tasks import async_task
 from ghostwriter.api.utils import (
     ForbiddenJsonResponse,
     RoleBasedAccessControlMixin,
-    get_project_list,
     verify_user_is_privileged,
 )
 from ghostwriter.commandcenter.models import (
@@ -110,11 +109,10 @@ class AjaxLoadProjects(RoleBasedAccessControlMixin, View):
                 client_id = int(client_id)
                 client = Client.objects.get(id=client_id)
                 if client.user_can_view(request.user):
-                    projects = get_project_list(request.user)
                     projects = (
-                        projects.filter(Q(client_id=client_id) & Q(complete=False))
+                        Project.assigned_to(request.user)
+                        .filter(client_id=client_id, complete=False)
                         .order_by("codename")
-                        .distinct()
                         .defer("extra_fields")
                     )
                     return render(request, "shepherd/project_dropdown_list.html", {"projects": projects})
@@ -135,7 +133,7 @@ class AjaxLoadProject(RoleBasedAccessControlMixin, View):
             try:
                 project_id = int(project_id)
                 project = Project.objects.only("start_date", "end_date", "complete").get(id=project_id)
-                if project.user_can_view(request.user):
+                if not project.complete and Project.assigned_to(request.user).contains(project):
                     return JsonResponse({"start_date": project.start_date, "end_date": project.end_date})
                 return ForbiddenJsonResponse()
             except (Project.DoesNotExist, ValueError):

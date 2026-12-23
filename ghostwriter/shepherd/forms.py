@@ -120,17 +120,15 @@ class CheckoutForm(forms.ModelForm):
             ),
         )
 
-        # Limit project choices to the selected client and the user's editable projects.
-        projects = Project.user_editable(user)
         if self.instance.pk:
             self.fields["client"].disabled = True
             self.fields["project"].disabled = True
-            self.fields["project"].queryset = projects.filter(pk=self.instance.project_id).distinct()
+            self.fields["project"].queryset = Project.user_editable(user).filter(pk=self.instance.project_id).distinct()
         elif "client" in self.data:
             try:
                 client_id = int(self.data.get("client"))
                 self.fields["project"].queryset = (
-                    projects.filter(client_id=client_id, complete=False).order_by("codename").distinct()
+                    Project.assigned_to(user).filter(client_id=client_id, complete=False).order_by("codename")
                 )
             except (ValueError, TypeError):  # pragma: no cover
                 pass

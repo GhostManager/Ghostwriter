@@ -390,6 +390,13 @@ class Project(models.Model):
         )
 
     @classmethod
+    def assigned_to(cls, user):
+        """Return projects where the user has a direct team assignment."""
+        if user is None:
+            return cls.objects.none()
+        return cls.objects.filter(pk__in=ProjectAssignment.objects.filter(operator=user).values("project_id"))
+
+    @classmethod
     def user_can_create(cls, user) -> bool:
         return user.is_privileged
 

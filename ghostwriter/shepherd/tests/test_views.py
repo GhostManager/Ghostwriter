@@ -39,8 +39,10 @@ from ghostwriter.factories import (
     NamecheapConfigurationFactory,
     ProjectAssignmentFactory,
     ProjectFactory,
+    ProjectInviteFactory,
     ServerHistoryFactory,
     ServerNoteFactory,
+    ServerRoleFactory,
     ServerStatusFactory,
     StaticServerFactory,
     TransientServerFactory,
@@ -1455,6 +1457,7 @@ class HistoryCreateViewTests(TestCase):
 
     def test_invalid_legacy_registration_dates_return_form_error(self):
         project = ProjectFactory()
+        ProjectAssignmentFactory(project=project, operator=self.mgr_user)
         available = DomainStatusFactory._meta.model.objects.get_or_create(domain_status="Available")[0]
         Domain.objects.filter(pk=self.domain.pk).update(
             creation=date.today() + timedelta(days=2),
@@ -2961,10 +2964,16 @@ class LoadProjectsViewTests(TestCase):
         self.assertContains(response, '<option value="">Client no longer exists. Select another client.</option>', html=True)
         self.assertContains(response, "<option", count=1)
 
-    def test_client_invitee_sees_one_option_per_project_with_multiple_assignments(self):
+    def test_invited_projects_are_hidden_and_multiple_direct_assignments_show_one_option(self):
         project = ProjectFactory(client=self.org)
         ClientInviteFactory(client=self.org, user=self.user)
-        ProjectAssignmentFactory.create_batch(2, project=project)
+        ProjectInviteFactory(project=project, user=self.user)
+        for browser in (self.client_auth, self.client_mgr):
+            response = browser.get(self.uri)
+            self.assertNotContains(response, f'<option value="{project.pk}">')
+            self.assertContains(response, "No assigned projects available for checkout.")
+
+        ProjectAssignmentFactory.create_batch(2, project=project, operator=self.user)
         response = self.client_auth.get(self.uri)
         self.assertContains(response, f'<option value="{project.pk}">', count=1)
 
@@ -2991,6 +3000,7 @@ class LoadProjectViewTests(TestCase):
         self.assertTrue(self.client_mgr.login(username=self.mgr_user.username, password=PASSWORD))
 
     def test_view_uri_exists_at_desired_location(self):
+        ProjectAssignmentFactory(project=self.project, operator=self.mgr_user)
         response = self.client_mgr.get(self.uri)
         self.assertEqual(response.status_code, 200)
 
@@ -3000,6 +3010,10 @@ class LoadProjectViewTests(TestCase):
 
         response = self.client_auth.get(self.uri)
         self.assertEqual(response.status_code, 403)
+
+        ProjectInviteFactory(project=self.project, user=self.user)
+        self.assertEqual(self.client_auth.get(self.uri).status_code, 403)
+        self.assertEqual(self.client_mgr.get(self.uri).status_code, 403)
 
         ProjectAssignmentFactory(project=self.project, operator=self.user)
         response = self.client_auth.get(self.uri)
@@ -3020,6 +3034,52 @@ class LoadProjectViewTests(TestCase):
     def test_bad_parameters(self):
         response = self.client_mgr.get(f"{self.uri}foo")
         self.assertEqual(response.status_code, 400)
+
+
+class CheckoutAssignmentViewTests(TestCase):
+    def test_checkout_forms_require_a_direct_assignment(self):
+        project = ProjectFactory()
+        invitee = UserFactory()
+        manager = UserFactory(role="manager")
+        ClientInviteFactory(client=project.client, user=invitee)
+        ProjectInviteFactory(project=project, user=invitee)
+        activity = ActivityTypeFactory()
+        role = ServerRoleFactory()
+        DomainStatusFactory(domain_status="Unavailable")
+        ServerStatusFactory(server_status="Unavailable")
+        domain = DomainFactory(domain_status=DomainStatusFactory(domain_status="Available"))
+        server = StaticServerFactory(server_status=ServerStatusFactory(server_status="Available"))
+        common = {
+            "client": project.client_id,
+            "project": project.pk,
+            "activity_type": activity.pk,
+            "start_date": date.today(),
+            "end_date": date.today(),
+        }
+        for route, asset, fields, checkouts in (
+            ("history_create", domain, {"domain": domain.pk}, domain.history_set),
+            ("server_history_create", server, {"server": server.pk, "server_role": role.pk}, server.serverhistory_set),
+        ):
+            with self.subTest(route=route):
+                url = reverse(f"shepherd:{route}", args=[asset.pk])
+                for user in (invitee, manager):
+                    self.client.force_login(user)
+                    response = self.client.post(url, {**common, **fields})
+                    self.assertEqual(response.status_code, 200)
+                    self.assertTrue(response.context["form"].has_error("project", "invalid_choice"))
+                    self.assertFalse(checkouts.exists())
+
+        ProjectAssignmentFactory(project=project, operator=manager)
+        self.client.force_login(manager)
+        for route, fields, asset in (
+            ("history_create", {"domain": domain.pk}, domain),
+            ("server_history_create", {"server": server.pk, "server_role": role.pk}, server),
+        ):
+            with self.subTest(route=route):
+                response = self.client.post(reverse(f"shepherd:{route}", args=[asset.pk]), {**common, **fields})
+                self.assertRedirects(
+                    response, f"{project.get_absolute_url()}#infrastructure", fetch_redirect_response=False
+                )
 
 
 class DomainNoteUpdateTests(TestCase):

@@ -521,7 +521,7 @@ class HasuraCheckoutView(JwtRequiredMixin, HasuraActionView):
                 ),
                 status=401,
             )
-        if self.project.user_can_edit(self.user_obj):
+        if Project.assigned_to(self.user_obj).contains(self.project):
             if self.project.complete:
                 return JsonResponse(
                     utils.generate_hasura_error_payload(
