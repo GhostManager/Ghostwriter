@@ -162,7 +162,7 @@ services:
     labels:
       name: ghostwriter_queue
     ports: []
-    command: /start-queue
+    command: ["python", "/app/compose/local/django/watch_queue.py"]
 
   frontend:
     build:

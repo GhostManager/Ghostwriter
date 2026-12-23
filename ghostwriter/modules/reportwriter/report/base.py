@@ -75,7 +75,9 @@ class ExportReportBase(ExportBase):
         base_context = copy.deepcopy(self.data)
         rich_text_overlay = ExportProjectBase.rich_text_jinja_overlay(self.data)
         rich_text_overlay["mk_evidence"] = jinja_funcs.mk_evidence
-        rich_text_overlay["_evidences"] = self.create_evidences_lookup(self.data["evidence"])
+        rich_text_overlay["_evidences"] = self.create_evidences_lookup(
+            self.data["evidence"], report_id=getattr(self.input_object, "pk", None)
+        )
         rich_text_overlay["_old_dot_vars"].update(
             {name: jinja_funcs.raw_mk_evidence(id) for name, id in rich_text_overlay["_evidences"].items()}
         )

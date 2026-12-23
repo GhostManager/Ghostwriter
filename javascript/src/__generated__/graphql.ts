@@ -769,10 +769,16 @@ export type Domain_Bool_Exp = {
   lastUsedById?: Bigint_Comparison_Exp | null | undefined;
   name?: String_Comparison_Exp | null | undefined;
   registrar?: String_Comparison_Exp | null | undefined;
+  registrar_locked?: Boolean_Comparison_Exp | null | undefined;
   resetDns?: Boolean_Comparison_Exp | null | undefined;
   serviceTokenDomainAccesses?: ServiceTokenDomainAccess_Bool_Exp | null | undefined;
   serviceTokenDomainAccesses_aggregate?: ServiceTokenDomainAccess_Aggregate_Bool_Exp | null | undefined;
   user?: User_Bool_Exp | null | undefined;
+  virustotal_burned?: Boolean_Comparison_Exp | null | undefined;
+  virustotal_recovery?: Boolean_Comparison_Exp | null | undefined;
+  virustotal_retry_after?: Date_Comparison_Exp | null | undefined;
+  virustotal_review_revision?: Bigint_Comparison_Exp | null | undefined;
+  virustotal_tags?: Jsonb_Comparison_Exp | null | undefined;
   vtPermalink?: String_Comparison_Exp | null | undefined;
   whoisStatus?: WhoisStatus_Bool_Exp | null | undefined;
   whoisStatusId?: Bigint_Comparison_Exp | null | undefined;
@@ -813,7 +819,19 @@ export type Domain_Select_Column =
   /** column name */
   | 'registrar'
   /** column name */
+  | 'registrar_locked'
+  /** column name */
   | 'resetDns'
+  /** column name */
+  | 'virustotal_burned'
+  /** column name */
+  | 'virustotal_recovery'
+  /** column name */
+  | 'virustotal_retry_after'
+  /** column name */
+  | 'virustotal_review_revision'
+  /** column name */
+  | 'virustotal_tags'
   /** column name */
   | 'vtPermalink'
   /** column name */
@@ -826,7 +844,13 @@ export type Domain_Select_Column_Domain_Aggregate_Bool_Exp_Bool_And_Arguments_Co
   /** column name */
   | 'expired'
   /** column name */
-  | 'resetDns';
+  | 'registrar_locked'
+  /** column name */
+  | 'resetDns'
+  /** column name */
+  | 'virustotal_burned'
+  /** column name */
+  | 'virustotal_recovery';
 
 /** select "domain_aggregate_bool_exp_bool_or_arguments_columns" columns of table "shepherd_domain" */
 export type Domain_Select_Column_Domain_Aggregate_Bool_Exp_Bool_Or_Arguments_Columns =
@@ -835,7 +859,13 @@ export type Domain_Select_Column_Domain_Aggregate_Bool_Exp_Bool_Or_Arguments_Col
   /** column name */
   | 'expired'
   /** column name */
-  | 'resetDns';
+  | 'registrar_locked'
+  /** column name */
+  | 'resetDns'
+  /** column name */
+  | 'virustotal_burned'
+  /** column name */
+  | 'virustotal_recovery';
 
 export type Evidence_Aggregate_Bool_Exp = {
   count?: Evidence_Aggregate_Bool_Exp_Count | null | undefined;

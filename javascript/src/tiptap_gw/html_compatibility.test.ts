@@ -222,6 +222,57 @@ assert.deepEqual(
         ),
     concurrentReplies
 );
+const evidenceCommentFragment = sharedDoc.getXmlFragment("evidence-comments");
+const captionFragment = sharedDoc.getXmlFragment("caption-comments");
+const captionEntry = commentEntries[0];
+htmlToYjs(
+    `<div data-gw-caption="figure" data-gw-caption-insertion="caption-1" data-gw-caption-comments-resolved>Before <strong>the figure</strong><span hidden data-gw-caption-comment="${encodeURIComponent(JSON.stringify([captionEntry]))}"></span></div>`,
+    captionFragment
+);
+const captionHtml = yjsToHtml(captionFragment);
+const savedCaption = walk(generateJSON(captionHtml, extensions)).find(
+    (node) => node.type === "caption"
+);
+assert.equal(savedCaption?.attrs?.insertionId, "caption-1");
+assert.equal(savedCaption?.attrs?.commentsResolved, true);
+assert.equal(
+    savedCaption?.content
+        ?.filter((node) => node.type === "text")
+        .map((node) => node.text)
+        .join(""),
+    "Before the figure"
+);
+assert.deepEqual(
+    savedCaption?.content?.find((node) => node.type === "captionComment")?.attrs
+        ?.entry,
+    captionEntry
+);
+const firstEvidenceEntry = encodeURIComponent(JSON.stringify(commentEntries));
+htmlToYjs(
+    `<div class="richtext-evidence" data-evidence-id="42" data-gw-evidence-insertion="first-placement" data-gw-evidence-comments-resolved><div hidden data-gw-evidence-comment="${firstEvidenceEntry}"></div></div><div class="richtext-evidence" data-evidence-id="42"></div>`,
+    evidenceCommentFragment
+);
+const evidenceHtml = yjsToHtml(evidenceCommentFragment);
+const savedEvidence = walk(generateJSON(evidenceHtml, extensions)).filter(
+    (node) => node.type === "evidence"
+);
+assert.deepEqual(
+    savedEvidence.map((node) => node.attrs?.commentsResolved),
+    [true, false]
+);
+assert.deepEqual(
+    savedEvidence.map((node) => node.attrs?.insertionId),
+    ["first-placement", null]
+);
+assert.deepEqual(
+    savedEvidence[0].content?.map((node) => node.attrs?.entry),
+    commentEntries
+);
+assert.equal(savedEvidence[1].content?.length ?? 0, 0);
+assert.match(
+    evidenceHtml,
+    /<div[^>]*data-gw-evidence-comment="[^"]+"[^>]*hidden/
+);
 sharedDoc.destroy();
 reloadedDoc.destroy();
 

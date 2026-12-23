@@ -3,29 +3,11 @@ title: "Configuring VirusTotal"
 description: "Enabling the VirusTotal API"
 ---
 
-Ghostwriter can use VirusTotal's API to look up domain names in your Domain Library. If any domain name is linked to positive malware downloads or assigned an undesirable category, Ghostwriter will mark that domain as "Burned" with an explanation.
+Ghostwriter uses VirusTotal to check the reputation of domains in your library. A malicious or suspicious scanner verdict or a vendor category on Ghostwriter's blocklist can mark a domain **Burned** with an explanation. Ghostwriter records tags such as `dga` for operators to reference during review.
 
-The blocklist is maintained inside of the *review\.py* module:
+The [domain monitoring guide](/features/infrastructure-management/domains-management/monitoring-domains) describes the categories and how automatic recovery works. The implementation uses `DomainReview.blocklist` in `ghostwriter/modules/review.py`.
 
-```python Domain Blocklist
-class DomainReview(object
-
-    « snip »
-
-    blocklist = [
-        "phishing",
-        "web ads/analytics",
-        "suspicious",
-        "placeholders",
-        "pornography",
-        "spam",
-        "gambling",
-        "scam/questionable/illegal",
-        "malicious sources/malnets",
-    ]
-```
-
-By default, Ghostwriter will block users from checking out and using domain names marked as burned. You can always review the status change and override it (change the status back to "Healthy") if you feel the domain is still safe to use.
+Burned health signals a risk for operators to review. Checkout eligibility depends on inventory availability, expiration, and any registrar lock.
 
 If you do not have one, get [a free API key from VirusTotal](https://developers.virustotal.com/reference). The free version (VirusTotal Community / Public API) is limited to 500 requests per day and 4 requests per minute. By default, Ghostwriter sleeps for 20 seconds between requests for 3 requests per minute.
 

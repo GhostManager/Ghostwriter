@@ -1,5 +1,7 @@
 """This contains all server-related forms used by the Shepherd application."""
 
+from datetime import date
+
 # Django Imports
 from django import forms
 from django.contrib.postgres.forms import SplitArrayField
@@ -33,7 +35,6 @@ from ghostwriter.shepherd.models import (
     AuxServerAddress,
     ServerHistory,
     ServerNote,
-    ServerStatus,
     StaticServer,
     TransientServer,
 )
@@ -208,6 +209,9 @@ class ServerForm(forms.ModelForm):
         self.fields["ip_address"].widget.attrs["placeholder"] = "192.168.13.37"
         self.fields["name"].widget.attrs["placeholder"] = "hashcat.ghostwriter.local"
         self.fields["name"].label = "Hostname"
+        if self.instance.pk and self.instance.has_active_checkout():
+            self.fields["server_status"].disabled = True
+            self.fields["server_status"].help_text = "Release the current checkout before changing inventory status."
         self.fields["server_status"].empty_label = "-- Select Status --"
         self.fields["server_status"].label = "Server Status"
         self.fields["server_provider"].empty_label = "-- Select a Server Provider --"
@@ -472,6 +476,8 @@ class ServerCheckoutForm(forms.ModelForm):
 
     def __init__(self, user=None, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        if self.instance.pk:
+            self.fields["server"].disabled = True
         data_projects_url = reverse("shepherd:ajax_load_projects")
         data_project_url = reverse("shepherd:ajax_load_project")
 
@@ -481,7 +487,6 @@ class ServerCheckoutForm(forms.ModelForm):
         clients = get_client_list(user)
         self.fields["client"].queryset = clients
         self.fields["client"].empty_label = "-- Select a Client --"
-        self.fields["client"].label = ""
 
         self.fields["activity_type"].empty_label = "-- Select Activity --"
         self.fields["activity_type"].label = "Activity Type"
@@ -534,33 +539,32 @@ class ServerCheckoutForm(forms.ModelForm):
             ),
         )
 
-        # Prevent "not one of the valid options" errors from AJAX project filtering
-        if "client" in self.data:
+        if self.instance.pk:
+            self.fields["client"].disabled = True
+            self.fields["project"].disabled = True
+            self.fields["project"].queryset = Project.user_editable(user).filter(pk=self.instance.project_id).distinct()
+        elif "client" in self.data:
             try:
                 client_id = int(self.data.get("client"))
-                self.fields["project"].queryset = Project.objects.filter(client_id=client_id).order_by("codename")
+                self.fields["project"].queryset = (
+                    Project.assigned_to(user).filter(client_id=client_id, complete=False).order_by("codename")
+                )
             except (ValueError, TypeError):  # pragma: no cover
                 pass
-        elif self.instance.pk:
-            self.fields["project"].queryset = self.instance.client.project_set.order_by("codename")
 
     def clean_end_date(self):
         end_date = self.cleaned_data["end_date"]
-        start_date = self.cleaned_data["start_date"]
+        start_date = self.cleaned_data.get("start_date")
 
         # Check if end_date comes before the start_date
-        if end_date < start_date:
+        if start_date is not None and end_date < start_date:
             raise ValidationError(_("The provided end date comes before the start date."), code="invalid")
+        if self.instance.pk is None and end_date < date.today():
+            raise ValidationError(_("A new server checkout cannot end in the past."), code="invalid")
         return end_date
 
     def clean_server(self):
-        insert = bool(self.instance.pk is None)
         server = self.cleaned_data["server"]
-        if insert:
-            unavailable = ServerStatus.objects.get(server_status="Unavailable")
-            if server.server_status == unavailable:
-                raise ValidationError(
-                    _("Someone beat you to it – This server has already been checked out!"),
-                    code="unavailable",
-                )
+        if self.instance.pk is None and not server.can_checkout:
+            raise ValidationError(_("This server is unavailable for checkout."), code="unavailable")
         return server

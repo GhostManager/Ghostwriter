@@ -127,7 +127,26 @@ class ActivityType(models.Model):
         return self.activity
 
 
-class DomainManager(models.Manager):  # pragma: no cover
+class DomainQuerySet(models.QuerySet):
+    @staticmethod
+    def expiration_filter():
+        """Filter domains marked as expired or expiring today based on their expiration date."""
+        return Q(expired=True) | Q(expiration__lt=date.today())
+
+    def expired(self):
+        """Return only domains that are marked as expired or are expiring today."""
+        return self.filter(self.expiration_filter())
+
+    def active(self):
+        """Exclude domains with `expired` set to `true`."""
+        return self.exclude(self.expiration_filter())
+
+    def due_for_virustotal(self):
+        """Exclude domains on cooldown for VirusTotal look-ups."""
+        return self.active().exclude(virustotal_retry_after__gt=date.today())
+
+
+class DomainManager(models.Manager.from_queryset(DomainQuerySet)):
     def get_by_natural_key(self, name):
         return self.get(name=name)
 
@@ -161,12 +180,22 @@ class Domain(models.Model):
     )
     creation = models.DateField("Purchase Date", help_text="Select the date the domain was purchased")
     expiration = models.DateField("Expiration Date", help_text="Select the date the domain will expire")
+    description = models.TextField(
+        "Description",
+        default="",
+        blank=True,
+        help_text="Use this area to provide notes and thoughts behind its purchase and intended use",
+    )
+
+    # Domain health tracking and VirusTotal data
     last_health_check = models.DateField(
         "Last Health Check",
         help_text="The date and time of the latest health check for this domain name",
         blank=True,
         null=True,
     )
+    virustotal_retry_after = models.DateField(null=True, editable=False)
+    virustotal_review_revision = models.PositiveBigIntegerField(default=0, db_default=0, editable=False)
     vt_permalink = models.CharField(
         "VirusTotal Permalink",
         max_length=255,
@@ -174,17 +203,12 @@ class Domain(models.Model):
         blank=True,
         help_text="VirusTotal's permalink for scan results of this domain",
     )
+    virustotal_tags = models.JSONField("VirusTotal Tags", default=list, db_default=[], blank=True, editable=False)
     categorization = models.JSONField(
         "Categorization",
         null=True,
         blank=True,
         help_text="Categories applied to this domain in JSON format - e.g., `{'source': 'category',}`",
-    )
-    description = models.TextField(
-        "Description",
-        default="",
-        blank=True,
-        help_text="Use this area to provide notes and thoughts behind its purchase and intended use",
     )
     burned_explanation = models.TextField(
         "Health Explanation",
@@ -192,6 +216,18 @@ class Domain(models.Model):
         blank=True,
         help_text="Provide details such as how the domain was detected, why it was blacklisted for spam, if it was flagged with a bad category, etc.",
     )
+    virustotal_burned = models.BooleanField(default=False, db_default=False, editable=False)
+    virustotal_recovery = models.BooleanField(
+        "VirusTotal recovery",
+        default=False,
+        db_default=False,
+        help_text="Choose when a clean VirusTotal report can restore Questionable or Burned health to Healthy.",
+    )
+
+    # Registrar-reported lock that blocks checkout and DNS
+    registrar_locked = models.BooleanField(default=False, db_default=False, editable=False)
+
+    # Boolean values for back-end use
     auto_renew = models.BooleanField(
         "Auto Renew",
         default=True,
@@ -207,27 +243,25 @@ class Domain(models.Model):
         default=True,
         help_text="Reset DNS records (if possible) after this domain is used",
     )
+
     tags = TaggableManager(blank=True)
     extra_fields = models.JSONField(default=dict)
     # Foreign Keys
     whois_status = models.ForeignKey(
         "WhoisStatus",
         on_delete=models.PROTECT,
-        null=True,
         default=1,
         help_text="The domain's WHOIS privacy status - you want this to be Enabled with your registrar",
     )
     health_status = models.ForeignKey(
         "HealthStatus",
         on_delete=models.PROTECT,
-        null=True,
         default=1,
         help_text="The domain's current health status - set to Healthy if you are not sure and assumed the domain is ready to be used",
     )
     domain_status = models.ForeignKey(
         "DomainStatus",
         on_delete=models.PROTECT,
-        null=True,
         default=1,
         help_text="The domain's current status - set to Available in most cases, or set to Reserved if it should not be used yet",
     )
@@ -266,11 +300,41 @@ class Domain(models.Model):
                 raise ValidationError({"name": error}) from error
         super().clean(*args, **kwargs)
 
+        self.validate_registration_dates()
+
+    def validate_registration_dates(self):
+        """Reject an expiration date before the purchase date."""
+        # The pre-save signal also calls clean() with unconverted date strings.
+        creation = self._meta.get_field("creation").to_python(self.creation)
+        expiration = self._meta.get_field("expiration").to_python(self.expiration)
+        if creation and expiration and expiration < creation:
+            raise ValidationError(_("The provided expiration date comes before the purchase date."), code="invalid_date")
+
+    @property
+    def virustotal_retry_pending(self):
+        """
+        Returns is the domain is on cooldown due to a past look-up issue (e.g., VirusTotal returned a 404).
+        """
+        return self.virustotal_retry_after is not None and self.virustotal_retry_after > date.today()
+
+    @property
+    def burned_by_virustotal(self):
+        """Whether VirusTotal owns the domain's current burn decision."""
+        return self.virustotal_burned and getattr(self.health_status, "health_status", None) == "Burned"
+
+    @property
+    def can_recover_with_virustotal(self):
+        """Determine if automation is allowed to recover a domain to `Healthy`."""
+        return self.virustotal_recovery and getattr(self.health_status, "health_status", None) in (
+            "Questionable",
+            "Burned",
+        )
+
     def get_domain_age(self):
         """
         Calculate the domain's age based on the current date and the instance's ``creation`` value.
         """
-        if self.is_expired():
+        if self.is_expired() and self.expiration < date.today():
             time_delta = self.expiration - self.creation
         else:
             time_delta = date.today() - self.creation
@@ -292,35 +356,52 @@ class Domain(models.Model):
         return f"{years} {year_label}, {remaining_days} {day_label}"
 
     def is_expired(self):
-        """
-        Check if the domain's expiration DateField value is in the past.
-        """
-        expired = False
-        if date.today() > self.expiration:
-            if not self.auto_renew:
-                expired = True
-        return expired
+        """Check the recorded registrar state and the current expiration date."""
+        return self.expired or self.expired_by_date()
+
+    def expired_by_date(self):
+        return self.expiration < date.today()
+
+    def should_mark_expired(self, *, expiration_changed=False):
+        """Preserve recorded expiration unless the date changes, and flag overdue manual renewals."""
+        return (self.expired and not expiration_changed) or (not self.auto_renew and self.expired_by_date())
+
+    @property
+    def can_checkout(self):
+        return (
+            not self.is_expired()
+            and not self.registrar_locked
+            and getattr(self.domain_status, "domain_status", None) == "Available"
+        )
+
+    def latest_checkout(self, *, for_update=False):
+        """Return the most recently created checkout, optionally locking it for release."""
+        history = self.history_set.order_by("-pk")
+        if for_update:
+            history = history.select_for_update()
+        return history.first()
+
+    def current_checkout(self):
+        """Return the current for an Unavailable domain."""
+        if getattr(self.domain_status, "domain_status", None) != "Unavailable":
+            return None
+        checkout = self.latest_checkout()
+        if checkout and checkout.end_date >= date.today():
+            return checkout
+        return None
 
     def is_expiring_soon(self):
         """
         Check if the domain's expiration DateField value is in the near future.
         """
-        expiring_soon = False
-        delta = date.today() + datetime.timedelta(days=30)
-        if self.expiration <= delta:
-            if not self.auto_renew:
-                expiring_soon = True
-        return expiring_soon
+        return not self.auto_renew and self.may_expire_soon()
 
     def may_expire_soon(self):
         """
         Check if the domain's expiration DateField value is in the near future, ignoring `auto_renew` status.
         """
-        expiring_soon = False
         delta = date.today() + datetime.timedelta(days=30)
-        if self.expiration <= delta:
-            expiring_soon = True
-        return expiring_soon
+        return not self.is_expired() and self.expiration <= delta
 
     def __str__(self):
         return f"{self.name} ({self.health_status})"
@@ -357,7 +438,6 @@ class History(models.Model):
     project = models.ForeignKey(
         "rolodex.Project",
         on_delete=models.CASCADE,
-        null=True,
         help_text="Select the project associated with the checkout - this field will populate after you select a client above",
     )
     operator = models.ForeignKey(
@@ -378,6 +458,12 @@ class History(models.Model):
         ordering = ["client", "domain", "activity_type", "start_date"]
         verbose_name = "Domain history"
         verbose_name_plural = "Domain history"
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(start_date__lte=models.F("end_date")),
+                name="shepherd_history_ordered_dates",
+            ),
+        ]
 
     def get_absolute_url(self):
         return reverse("shepherd:history_update", args=[str(self.id)])
@@ -385,13 +471,15 @@ class History(models.Model):
     def __str__(self):
         return f"{self.project} : {self.domain.name}"
 
+    def has_started(self):
+        """Return if the checkout hs started or is in the future."""
+        return self.start_date <= date.today()
+
     def will_be_released(self):
         """
         Test if the instance's end_date DateField value is within the next 24-48 hours.
         """
-        if date.today() == self.end_date or date.today() == datetime.timedelta(days=1) or date.today() > self.end_date:
-            return True
-        return False
+        return self.end_date <= date.today() + datetime.timedelta(days=1)
 
 
 class ServerStatus(models.Model):
@@ -499,6 +587,23 @@ class StaticServer(models.Model):
     def get_absolute_url(self):
         return reverse("shepherd:server_detail", args=[str(self.id)])
 
+    @property
+    def can_checkout(self):
+        return getattr(self.server_status, "server_status", None) == "Available"
+
+    def has_active_checkout(self):
+        if getattr(self.server_status, "server_status", None) != "Unavailable":
+            return False
+        latest = self.latest_checkout()
+        return latest is not None and latest.end_date >= date.today()
+
+    def latest_checkout(self, *, for_update=False):
+        """Return the most recently created checkout, optionally locking it for release."""
+        history = self.serverhistory_set.order_by("-pk")
+        if for_update:
+            history = history.select_for_update()
+        return history.first()
+
     def __str__(self):
         return f"{self.ip_address} ({self.name}) [{self.server_provider}]"
 
@@ -554,7 +659,6 @@ class ServerHistory(models.Model):
     project = models.ForeignKey(
         "rolodex.Project",
         on_delete=models.CASCADE,
-        null=True,
         help_text="Select the project associated with the checkout - this field will populate after you select a client above",
     )
     operator = models.ForeignKey(
@@ -581,9 +685,18 @@ class ServerHistory(models.Model):
         ordering = ["client", "server"]
         verbose_name = "Server history"
         verbose_name_plural = "Server history"
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(start_date__lte=models.F("end_date")),
+                name="shepherd_serverhistory_ordered_dates",
+            ),
+        ]
 
     def get_absolute_url(self):
         return reverse("shepherd:server_history_update", args=[str(self.id)])
+
+    def has_started(self):
+        return self.start_date <= date.today()
 
     def __str__(self):
         return f"{self.server.ip_address} ({self.server.name}) [{self.activity_type.activity}]"
@@ -606,9 +719,7 @@ class ServerHistory(models.Model):
         """
         Test if the instance's ``end_date`` DateField value is within the next 24-48 hours.
         """
-        if date.today() == self.end_date or date.today() == datetime.timedelta(days=1) or date.today() > self.end_date:
-            return True
-        return False
+        return self.end_date <= date.today() + datetime.timedelta(days=1)
 
 
 class TransientServer(models.Model):

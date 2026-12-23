@@ -1063,8 +1063,9 @@ class HtmlToDocxWithEvidenceTests(TestCase):
         converter = self.build_converter(doc=doc)
 
         with tempfile.TemporaryDirectory() as temp_dir:
-            evidence_name = "gw-evidence-codeblock.txt"
+            evidence_name = "evidence/42/gw-evidence-codeblock.txt"
             evidence_path = os.path.join(temp_dir, evidence_name)
+            os.makedirs(os.path.dirname(evidence_path))
             with open(evidence_path, "w", encoding="utf-8") as evidence_file:
                 evidence_file.write("printf('hello');")
 
@@ -1072,19 +1073,38 @@ class HtmlToDocxWithEvidenceTests(TestCase):
                 paragraph = doc.add_paragraph()
                 converter.make_evidence(
                     paragraph,
-                    {"path": evidence_name, "friendly_name": "code", "caption": ""},
+                    {"path": evidence_name, "report_id": 42, "friendly_name": "code", "caption": ""},
                 )
 
         self.assertEqual(paragraph.style.name, "CodeBlock")
         self.assertIsNone(paragraph.alignment)
+
+    def test_evidence_rejects_file_outside_its_report_directory(self):
+        doc = docx.Document()
+        converter = self.build_converter(doc=doc)
+        with tempfile.TemporaryDirectory() as media_root, override_settings(MEDIA_ROOT=media_root):
+            os.makedirs(os.path.join(media_root, "evidence/42"))
+            with open(os.path.join(media_root, "unmanaged.txt"), "w", encoding="utf-8") as document:
+                document.write("Unmanaged file")
+            with self.assertRaises(FileNotFoundError):
+                converter.make_evidence(
+                    doc.add_paragraph(),
+                    {
+                        "path": "evidence/42/../../unmanaged.txt",
+                        "report_id": 42,
+                        "friendly_name": "Unmanaged",
+                        "caption": "",
+                    },
+                )
 
     def test_text_evidence_falls_back_to_left_alignment_without_codeblock_style(self):
         doc = docx.Document()
         converter = self.build_converter(doc=doc)
 
         with tempfile.TemporaryDirectory() as temp_dir:
-            evidence_name = "gw-evidence-plain.txt"
+            evidence_name = "evidence/42/gw-evidence-plain.txt"
             evidence_path = os.path.join(temp_dir, evidence_name)
+            os.makedirs(os.path.dirname(evidence_path))
             with open(evidence_path, "w", encoding="utf-8") as evidence_file:
                 evidence_file.write("printf('hello');")
 
@@ -1092,7 +1112,7 @@ class HtmlToDocxWithEvidenceTests(TestCase):
                 paragraph = doc.add_paragraph()
                 converter.make_evidence(
                     paragraph,
-                    {"path": evidence_name, "friendly_name": "code", "caption": ""},
+                    {"path": evidence_name, "report_id": 42, "friendly_name": "code", "caption": ""},
                 )
 
         self.assertEqual(paragraph.alignment, WD_ALIGN_PARAGRAPH.LEFT)
@@ -1102,8 +1122,9 @@ class HtmlToDocxWithEvidenceTests(TestCase):
         report_config = ReportConfiguration.get_solo()
 
         with tempfile.TemporaryDirectory() as temp_dir:
-            evidence_name = "gw-evidence-table-cell.txt"
+            evidence_name = "evidence/42/gw-evidence-table-cell.txt"
             evidence_path = os.path.join(temp_dir, evidence_name)
+            os.makedirs(os.path.dirname(evidence_path))
             with open(evidence_path, "w", encoding="utf-8") as evidence_file:
                 evidence_file.write("evidence contents")
 
@@ -1119,6 +1140,7 @@ class HtmlToDocxWithEvidenceTests(TestCase):
                             evidences={
                                 1: {
                                     "path": evidence_name,
+                                    "report_id": 42,
                                     "friendly_name": "Evidence",
                                     "caption": "Caption",
                                 }

@@ -1,4 +1,4 @@
-<option value="">-- Select a Project --</option>
+<option value="">{% if client_deleted %}Client no longer exists. Select another client.{% elif projects %}-- Select a Project --{% else %}No assigned projects available for checkout.{% endif %}</option>
 {% for project in projects %}
     <option value="{{ project.pk }}">{{ project.codename }} {{ project.project_type }} ({{project.start_date}} - {{project.end_date}})</option>
 {% endfor %}

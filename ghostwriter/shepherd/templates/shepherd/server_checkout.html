@@ -31,41 +31,6 @@
 {% endblock %}
 
 {% block morescripts %}
-    <!-- Script for Project Dropdown Filtering -->
-    <script>
-        $("#id_client").change(function () {
-            var url = $("#checkout-form").attr("data-projects-url");
-            var clientId = $(this).val();
-            $.ajax({
-                url: url,
-                data: {
-                    'client': clientId
-                },
-                success: function (data) {
-                    $("#id_project").html(data);
-                }
-            });
-        });
-    </script>
-
-    <!-- Script to set the default dates -->
-    <script>
-      $("#id_project").change(function () {
-        var url = $("#checkout-form").attr("data-project-url");
-        var projectId = $(this).val();
-        $.ajax({
-            url: url,
-            data: {
-                'project': projectId
-            },
-            success: function (data) {
-                if(data.length > 0) {
-                  let project = data[0]['fields'];
-                  $("#id_start_date")[0].value = project['start_date'];
-                  $("#id_end_date")[0].value = project['end_date'];
-                }
-            }
-        });
-      });
-    </script>
+    {% include "snippets/checkout_projects.html" %}
+    {% include "snippets/checkout_project_dates.html" %}
 {% endblock %}
