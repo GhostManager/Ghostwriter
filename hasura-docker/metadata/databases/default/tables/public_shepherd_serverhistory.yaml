@@ -101,10 +101,8 @@ update_permissions:
     permission:
       columns:
         - activity_type_id
-        - client_id
         - end_date
         - description
-        - project_id
         - server_role_id
         - start_date
       filter: {}
@@ -113,10 +111,8 @@ update_permissions:
     permission:
       columns:
         - activity_type_id
-        - client_id
         - end_date
         - description
-        - project_id
         - server_role_id
         - start_date
       filter:

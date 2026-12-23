@@ -122,18 +122,18 @@ class CheckoutForm(forms.ModelForm):
 
         # Limit project choices to the selected client and the user's editable projects.
         projects = Project.user_editable(user)
-        if self.instance.pk is None:
-            projects = projects.filter(complete=False)
-        if "client" in self.data:
+        if self.instance.pk:
+            self.fields["client"].disabled = True
+            self.fields["project"].disabled = True
+            self.fields["project"].queryset = projects.filter(pk=self.instance.project_id).distinct()
+        elif "client" in self.data:
             try:
                 client_id = int(self.data.get("client"))
-                self.fields["project"].queryset = projects.filter(client_id=client_id).order_by("codename").distinct()
+                self.fields["project"].queryset = (
+                    projects.filter(client_id=client_id, complete=False).order_by("codename").distinct()
+                )
             except (ValueError, TypeError):  # pragma: no cover
                 pass
-        elif self.instance.pk:
-            self.fields["project"].queryset = (
-                projects.filter(client_id=self.instance.client_id).order_by("codename").distinct()
-            )
 
     def clean_end_date(self):
         end_date = self.cleaned_data["end_date"]
@@ -496,6 +496,8 @@ class DomainLinkForm(forms.ModelForm):
         )
 
     def clean(self):
+        if "static_server" not in self.cleaned_data or "transient_server" not in self.cleaned_data:
+            return
         if self.cleaned_data["static_server"] and self.cleaned_data["transient_server"]:
             raise ValidationError(_("Select only one server."), code="invalid_selection")
         if not self.cleaned_data["static_server"] and not self.cleaned_data["transient_server"]:

@@ -11,6 +11,7 @@ from tablib import Dataset
 # Ghostwriter Libraries
 from ghostwriter.factories import (
     AuxServerAddressFactory,
+    ClientFactory,
     DomainFactory,
     DomainNoteFactory,
     DomainServerConnectionFactory,
@@ -160,6 +161,19 @@ class CheckoutFormTests(TestCase):
         for form in forms:
             with self.subTest(bound=form.is_bound):
                 self.assertQuerySetEqual(form.fields["project"].queryset, [self.project])
+
+    def test_edit_preserves_project_despite_submitted_reassignment(self):
+        checkout = HistoryFactory(project=self.project)
+        other = ProjectFactory(client=self.project.client)
+        ProjectAssignmentFactory(project=other, operator=self.user)
+        data = self.form_data(**checkout.__dict__, user=self.user).data
+        data.update(project=other.pk, client=ClientFactory().pk)
+        form = CheckoutForm(user=self.user, instance=checkout, data=data)
+        self.assertTrue(form.is_valid(), form.errors)
+        form.save()
+        checkout.refresh_from_db()
+        self.assertEqual(checkout.project_id, self.project.pk)
+        self.assertEqual(checkout.client_id, self.project.client_id)
 
     def test_completed_project_is_allowed_only_when_editing_checkout(self):
         self.project.complete = True
@@ -436,6 +450,13 @@ class DomainLinkFormTests(TestCase):
         errors = form.errors.as_data()
         self.assertEqual(len(errors), 1)
         self.assertEqual(errors["__all__"][0].code, "invalid_selection")
+
+    def test_stale_server_choice_preserves_field_error(self):
+        for field in ("static_server", "transient_server"):
+            with self.subTest(field=field):
+                form = self.form_data(domain_id=self.domain.pk, **{field + "_id": -1})
+                self.assertTrue(form.has_error(field, "invalid_choice"))
+                self.assertEqual(set(form.errors), {field})
 
     def test_selecting_zero_servers(self):
         link = self.link_dict.copy()
@@ -808,6 +829,19 @@ class ServerCheckoutFormTests(TestCase):
         for form in forms:
             with self.subTest(bound=form.is_bound):
                 self.assertQuerySetEqual(form.fields["project"].queryset, [self.project])
+
+    def test_edit_preserves_project_despite_submitted_reassignment(self):
+        checkout = ServerHistoryFactory(project=self.project)
+        other = ProjectFactory(client=self.project.client)
+        ProjectAssignmentFactory(project=other, operator=self.user)
+        data = self.form_data(**checkout.__dict__, user=self.user).data
+        data.update(project=other.pk, client=ClientFactory().pk)
+        form = ServerCheckoutForm(user=self.user, instance=checkout, data=data)
+        self.assertTrue(form.is_valid(), form.errors)
+        form.save()
+        checkout.refresh_from_db()
+        self.assertEqual(checkout.project_id, self.project.pk)
+        self.assertEqual(checkout.client_id, self.project.client_id)
 
     def test_completed_project_is_allowed_only_when_editing_checkout(self):
         self.project.complete = True

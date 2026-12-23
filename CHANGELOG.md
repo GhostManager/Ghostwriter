@@ -51,6 +51,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+* Domain and static server checkouts keep their original project when edited through the web or GraphQL. The connection form reports a stale server selection as a field error.
 * Domain checkout releases and deletions report invalid registration dates and preserve the reservation. Changing or clearing the client in either checkout form immediately clears old project choices.
 * Managers can edit other operators’ domain and server checkouts through GraphQL. Checkout forms ignore late project date responses after the selection changes or the operator edits the dates.
 

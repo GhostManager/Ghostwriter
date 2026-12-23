@@ -94,10 +94,8 @@ update_permissions:
     permission:
       columns:
         - activity_type_id
-        - client_id
         - end_date
         - description
-        - project_id
         - start_date
       filter: {}
       check: {}
@@ -105,10 +103,8 @@ update_permissions:
     permission:
       columns:
         - activity_type_id
-        - client_id
         - end_date
         - description
-        - project_id
         - start_date
       filter:
         project:
