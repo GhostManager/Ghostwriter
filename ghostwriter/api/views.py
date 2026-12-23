@@ -4,7 +4,6 @@
 import io
 import json
 import logging
-import os
 import uuid
 from asgiref.sync import async_to_sync
 from base64 import b64encode
@@ -32,6 +31,7 @@ from django.views.generic.edit import FormView
 
 # 3rd Party Libraries
 import pytz
+import requests
 from channels.layers import get_channel_layer
 from dateutil.parser import parse as parse_date
 from dateutil.parser._parser import ParserError
@@ -99,6 +99,7 @@ from ghostwriter.shepherd.models import (
     ServerStatus,
     StaticServer,
 )
+from ghostwriter.shepherd.validators import validate_inventory_domain_name
 
 # Using __name__ resolves to ghostwriter.api.views
 logger = logging.getLogger(__name__)
@@ -520,14 +521,21 @@ class HasuraCheckoutView(JwtRequiredMixin, HasuraActionView):
                 ),
                 status=401,
             )
-        if self.project.user_can_edit(self.user_obj):
+        if Project.assigned_to(self.user_obj).contains(self.project):
+            if self.project.complete:
+                return JsonResponse(
+                    utils.generate_hasura_error_payload(
+                        "Cannot check out infrastructure to a completed project", "ProjectComplete"
+                    ),
+                    status=400,
+                )
             # Get the target object – :model:`shepherd.Domain` or :model:`shepherd.StaticServer``
             if "domainId" in self.input:
                 object_id = self.input["domainId"]
             else:
                 object_id = self.input["serverId"]
             try:
-                self.object = self.model.objects.get(id=object_id)
+                self.object = self.model.objects.select_for_update().get(id=object_id)
             except (Domain.DoesNotExist, StaticServer.DoesNotExist):
                 return JsonResponse(
                     utils.generate_hasura_error_payload(
@@ -541,7 +549,17 @@ class HasuraCheckoutView(JwtRequiredMixin, HasuraActionView):
                 self.unavailable_status = DomainStatus.objects.get(
                     domain_status="Unavailable"
                 )
-                if self.object.domain_status == self.unavailable_status:
+                if self.object.is_expired():
+                    return JsonResponse(
+                        utils.generate_hasura_error_payload("Domain is expired", "DomainExpired"),
+                        status=400,
+                    )
+                if self.object.registrar_locked:
+                    return JsonResponse(
+                        utils.generate_hasura_error_payload("Domain is locked by its registrar", "DomainLocked"),
+                        status=400,
+                    )
+                if not self.object.can_checkout:
                     return JsonResponse(
                         utils.generate_hasura_error_payload(
                             "Domain is unavailable", "DomainUnavailable"
@@ -552,7 +570,7 @@ class HasuraCheckoutView(JwtRequiredMixin, HasuraActionView):
                 self.unavailable_status = ServerStatus.objects.get(
                     server_status="Unavailable"
                 )
-                if self.object.server_status == self.unavailable_status:
+                if not self.object.can_checkout:
                     return JsonResponse(
                         utils.generate_hasura_error_payload(
                             "Server is unavailable", "ServerUnavailable"
@@ -586,6 +604,12 @@ class HasuraCheckoutView(JwtRequiredMixin, HasuraActionView):
                     utils.generate_hasura_error_payload(
                         "End date is before start date", "InvalidDates"
                     ),
+                    status=400,
+                )
+            if self.end_date.date() < date.today():
+                asset = "domain" if self.status_model == DomainStatus else "server"
+                return JsonResponse(
+                    utils.generate_hasura_error_payload(f"A new {asset} checkout cannot end in the past.", "InvalidDates"),
                     status=400,
                 )
             # Set the optional inputs (keys will not always exist)
@@ -623,9 +647,15 @@ class HasuraCheckoutDeleteView(JwtRequiredMixin, HasuraActionView):
                 ),
                 status=400,
             )
-        if instance.project.user_can_edit(self.user_obj):
+        if instance.project_id is not None and instance.project.user_can_edit(self.user_obj):
             # Delete the checkout which triggers the ``pre_delete`` signal
-            instance.delete()
+            try:
+                instance.delete()
+            except ValidationError as error:
+                return JsonResponse(
+                    utils.generate_hasura_error_payload(" ".join(error.messages), "ValidationError"),
+                    status=422,
+                )
             data = {
                 "result": "success",
             }
@@ -1283,7 +1313,8 @@ class GraphqlDownloadEvidence(JwtRequiredMixin, HasuraActionView):
         download_url = f"{base_url}{evidence_path}"
 
         try:
-            if evidence.document.size > settings.GHOSTWRITER_MAX_FILE_SIZE:
+            path = evidence.get_document_path()
+            if path.stat().st_size > settings.GHOSTWRITER_MAX_FILE_SIZE:
                 return JsonResponse(
                     utils.generate_hasura_error_payload(
                         "File is too large to return inline; use the download URL instead",
@@ -1291,12 +1322,10 @@ class GraphqlDownloadEvidence(JwtRequiredMixin, HasuraActionView):
                     ),
                     status=HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
                 )
-            file_data = evidence.document.read()
+            file_data = path.read_bytes()
             encoded_data = b64encode(file_data).decode("utf-8")
         except FileNotFoundError:
-            logger.error(
-                "Evidence file not found during read: %s", evidence.document.path
-            )
+            logger.warning("Evidence file unavailable for evidence %s", evidence.id)
             return JsonResponse(
                 utils.generate_hasura_error_payload(
                     "Evidence file not found on server", "EvidenceFileNotFound"
@@ -1323,6 +1352,121 @@ class GraphqlDownloadEvidence(JwtRequiredMixin, HasuraActionView):
         )
 
 
+class GraphqlDomainByName(JwtRequiredMixin, HasuraActionView):
+    """Resolve an exact canonical name under the caller's Hasura select permissions."""
+
+    required_inputs = ["name"]
+    allow_service_token = True
+
+    def post(self, request, *args, **kwargs):
+        try:
+            name = validate_inventory_domain_name.canonicalize(self.input["name"])
+        except ValidationError as error:
+            return JsonResponse(utils.generate_hasura_error_payload(" ".join(error.messages), "InvalidDomain"), status=400)
+
+        try:
+            response = requests.post(
+                f"http://{settings.GRAPHQL_HOST}:8080/v1/graphql",
+                headers={"Authorization": f"Bearer {self.encoded_token}"},
+                json={
+                    "query": "query Lookup($name: String!) { domain(where: {name: {_eq: $name}}, limit: 1) { id name } }",
+                    "variables": {"name": name},
+                },
+                timeout=10,
+                allow_redirects=False,
+            )
+            response.raise_for_status()
+            payload = response.json()
+            if "errors" in payload:
+                raise ValueError("Hasura rejected domain lookup")
+            rows = payload["data"]["domain"]
+        except (requests.RequestException, ValueError, KeyError, TypeError):
+            return JsonResponse(utils.generate_hasura_error_payload("Domain lookup failed", "LookupFailed"), status=502)
+        return JsonResponse(rows[0] if rows else None, safe=False)
+
+
+class GraphqlSaveDomain(JwtRequiredMixin, HasuraActionView):
+    """Validate and save a domain before returning its canonical name to Hasura."""
+
+    required_inputs = ["domain"]
+    fields = {
+        "name": "name",
+        "autoRenew": "auto_renew",
+        "burnedExplanation": "burned_explanation",
+        "categorization": "categorization",
+        "creation": "creation",
+        "description": "description",
+        "dns": "dns",
+        "domainStatusId": "domain_status_id",
+        "expiration": "expiration",
+        "expired": "expired",
+        "extraFields": "extra_fields",
+        "healthStatusId": "health_status_id",
+        "lastHealthCheck": "last_health_check",
+        "registrar": "registrar",
+        "registrarLocked": "registrar_locked",
+        "resetDns": "reset_dns",
+        "whoisStatusId": "whois_status_id",
+    }
+
+    def post(self, request, *args, **kwargs):
+        role = self.user_obj.role
+        if role not in {"user", "manager", "admin"}:
+            return JsonResponse(utils.generate_hasura_error_payload("Unauthorized access", "Unauthorized"), status=403)
+
+        values = self.input["domain"]
+        domain_id = self.input.get("domainId")
+        allowed_fields = set(self.fields)
+        if domain_id is None:
+            allowed_fields.remove("registrarLocked")
+        if domain_id is not None or role == "manager":
+            allowed_fields.remove("lastHealthCheck")
+        if domain_id is None and role == "manager":
+            allowed_fields.remove("burnedExplanation")
+        if not isinstance(values, dict) or not values or values.keys() - allowed_fields:
+            return JsonResponse(
+                utils.generate_hasura_error_payload("Invalid domain fields", "InvalidRequestBody"), status=400
+            )
+
+        for field in ("registrar", "description", "burnedExplanation", "registrarLocked"):
+            if field in values and values[field] is None:
+                return JsonResponse(
+                    utils.generate_hasura_error_payload(f"{field} cannot be null.", "InvalidDomain"), status=400
+                )
+
+        try:
+            with transaction.atomic():
+                domain = Domain() if domain_id is None else Domain.objects.select_for_update().get(pk=domain_id)
+                if domain_id is not None and "domainStatusId" in values:
+                    status_id = Domain._meta.get_field("domain_status").target_field.to_python(values["domainStatusId"])
+                    if status_id != domain.domain_status_id and domain.current_checkout():
+                        raise ValidationError(
+                            "Wait for this domain's checkout to end or release it before trying to change inventory status."
+                        )
+                values = values.copy()
+                if "name" in values:
+                    values["name"] = validate_inventory_domain_name.canonicalize(values["name"])
+                for key, value in values.items():
+                    setattr(domain, self.fields[key], value)
+                # An empty object is the model default for extra fields.
+                domain.full_clean(exclude=["extra_fields"] if domain.extra_fields == {} else None)
+                domain.save()
+        except Domain.DoesNotExist:
+            return JsonResponse(utils.generate_hasura_error_payload("Domain not found", "DomainNotFound"), status=404)
+        except ValidationError as error:
+            return JsonResponse(
+                utils.generate_hasura_error_payload(" ".join(error.messages), "InvalidDomain"), status=400
+            )
+        except IntegrityError:
+            if not Domain.objects.filter(name=domain.name).exclude(pk=domain_id).exists():
+                raise
+            return JsonResponse(
+                utils.generate_hasura_error_payload("A domain with this name already exists", "InvalidDomain"), status=400
+            )
+
+        return JsonResponse({"id": domain.pk, "name": domain.name})
+
+
 class GraphqlCheckoutDomain(HasuraCheckoutView):
     """Endpoint for reserving a :model:`shepherd.Domain` with the ``checkoutDomain`` action."""
 
@@ -1336,22 +1480,13 @@ class GraphqlCheckoutDomain(HasuraCheckoutView):
         "endDate",
     ]
 
+    @transaction.atomic
     def post(self, request, *args, **kwargs):
         # Run the shared checkout validation first.
         result = self.validate_checkout_request()
         # If validation fails, return the error response
         if result:
             return result
-        # Otherwise, continue with the logic specific to this checkout action
-        expired = self.object.expiration < date.today()
-        if expired:
-            return JsonResponse(
-                utils.generate_hasura_error_payload(
-                    "Domain is expired", "DomainExpired"
-                ),
-                status=400,
-            )
-
         try:
             if not self.description:
                 self.description = ""
@@ -1369,12 +1504,13 @@ class GraphqlCheckoutDomain(HasuraCheckoutView):
             # Update the domain status and commit it
             self.object.last_used_by = self.user_obj
             self.object.domain_status = self.unavailable_status
-            self.object.save()
+            self.object.save(update_fields=["last_used_by", "domain_status"])
             data = {
                 "result": "success",
             }
             return JsonResponse(data, status=self.status)
-        except ValidationError:  # pragma: no cover
+        except ValidationError:
+            transaction.set_rollback(True)
             return JsonResponse(
                 utils.generate_hasura_error_payload(
                     "Could not create new checkout", "ValidationError"
@@ -1397,6 +1533,7 @@ class GraphqlCheckoutServer(HasuraCheckoutView):
         "endDate",
     ]
 
+    @transaction.atomic
     def post(self, request, *args, **kwargs):
         # Run the shared checkout validation first.
         result = self.validate_checkout_request()
@@ -1429,15 +1566,16 @@ class GraphqlCheckoutServer(HasuraCheckoutView):
                 client=self.project.client,
             )
 
-            # Update the domain status and commit it
+            # Update server inventory in the same transaction as the checkout.
             self.object.last_used_by = self.user_obj
             self.object.server_status = self.unavailable_status
-            self.object.save()
+            self.object.save(update_fields=["last_used_by", "server_status"])
             data = {
                 "result": "success",
             }
             return JsonResponse(data, status=self.status)
         except ValidationError:  # pragma: no cover
+            transaction.set_rollback(True)
             return JsonResponse(
                 utils.generate_hasura_error_payload(
                     "Could not create new checkout", "ValidationError"
@@ -2040,12 +2178,23 @@ class GraphqlUserCreate(JwtRequiredMixin, HasuraActionView):
 class GraphqlDomainUpdateEvent(HasuraEventView):
     """Event webhook to fire :model:`shepherd.Domain` signals."""
 
+    @transaction.atomic
     def post(self, request, *args, **kwargs):
-        instance = Domain.objects.get(id=self.new_data["id"])
-        instance.expired = False
-        if instance.domain_status.domain_status == "Expired":
-            instance.expired = True
-        instance.save()
+        instance = Domain.objects.select_for_update().get(id=self.new_data["id"])
+        fields = ["name"]
+        old = self.old_data or {}
+        expiration_changed = old.get("expiration") != self.new_data.get("expiration")
+        registration_changed = expiration_changed or old.get("auto_renew") != self.new_data.get("auto_renew")
+        marked_expired = self.new_data.get("expired") and not old.get("expired")
+        registration_matches = (
+            instance.expiration.isoformat() == self.new_data.get("expiration")
+            and instance.auto_renew == self.new_data.get("auto_renew")
+            and instance.expired == self.new_data.get("expired")
+        )
+        if (not old or registration_changed) and not marked_expired and registration_matches:
+            instance.expired = instance.should_mark_expired(expiration_changed=expiration_changed)
+            fields.append("expired")
+        instance.save(update_fields=fields)
         return JsonResponse(self.data, status=self.status)
 
 
@@ -2214,19 +2363,20 @@ class GraphqlEvidenceUpdateEvent(HasuraEventView):
             delete_old_evidence = True
 
         if delete_old_evidence:
-            path = os.path.join(settings.MEDIA_ROOT, self.old_data["document"])
-            if os.path.exists(path):
-                try:
-                    os.remove(path)
-                    logger.info(
-                        "Deleted old evidence file %s", self.old_data["document"]
-                    )
-                except Exception:  # pragma: no cover
-                    logger.exception(
-                        "Failed deleting old evidence file for %s event: %s",
-                        self.event["op"],
-                        self.old_data["document"],
-                    )
+            name = self.old_data["document"]
+            try:
+                path = Evidence.resolve_document_path(name, self.old_data["report_id"])
+            except FileNotFoundError:
+                if name:
+                    logger.warning("Skipping invalid file for evidence %s", self.old_data["id"])
+            else:
+                if path.is_file() and not Evidence.objects.filter(document=name).exists():
+                    storage = Evidence._meta.get_field("document").storage
+                    try:
+                        storage.delete(name)
+                        logger.info("Deleted old evidence file %s", name)
+                    except OSError:
+                        logger.exception("Failed deleting old file for evidence %s", self.old_data["id"])
 
         update_references = True
         if self.event["op"] == "UPDATE":

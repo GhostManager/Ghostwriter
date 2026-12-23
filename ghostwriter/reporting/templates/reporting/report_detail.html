@@ -9,6 +9,25 @@
     <div class="detail-page-heading-main report-detail-heading-main">
       <span class="detail-eyebrow">Report</span>
       <h2 class="mb-0">{{ report.title }}</h2>
+      <nav class="project-context-badges" aria-label="Report context">
+        {% with project=report.project %}
+          <a class="project-context-badge"
+             href="{% url 'rolodex:project_detail' project.id %}"
+             {% if project.codename %}title="{{ project.codename }}"{% endif %}>
+            <i class="fas fa-crosshairs" aria-hidden="true"></i>
+            <span><span class="visually-hidden">View project: </span>{% if project.codename %}{{ project.codename }}{% else %}Project {{ project.id }}{% endif %}</span>
+            <i class="fas fa-arrow-right project-context-link-arrow" aria-hidden="true"></i>
+          </a>
+          <a class="project-context-badge"
+             href="{% url 'rolodex:client_detail' project.client.id %}"
+             aria-label="View client: {{ project.client.name }}"
+             title="{{ project.client.name }}">
+            <i class="fas fa-building" aria-hidden="true"></i>
+            <span>{{ project.client.name }}</span>
+            <i class="fas fa-arrow-right project-context-link-arrow" aria-hidden="true"></i>
+          </a>
+        {% endwith %}
+      </nav>
       <div class="detail-tag-list report-detail-tags" aria-label="Report status and tags">
         <span id="js-report-header-status"
               class="report-status-tag {% if report.complete %}report-status-tag-positive{% else %}report-status-tag-neutral{% endif %}">
@@ -58,9 +77,6 @@
         <div class="dropdown-divider"></div>
         <a class="dropdown-item icon edit-icon" href="{% url 'reporting:report_update' report.id %}">Edit report</a>
         <a class="dropdown-item icon clone-icon" href="{% url 'reporting:report_clone' report.id %}">Clone report</a>
-        <div class="dropdown-divider"></div>
-        <a class="dropdown-item icon project-icon" href="{% url 'rolodex:project_detail' report.project.id %}">View project</a>
-        <a class="dropdown-item icon company-icon" href="{% url 'rolodex:client_detail' report.project.client.id %}">View client</a>
         <div class="dropdown-divider"></div>
         <a class="dropdown-item icon archive-icon"
            href="{% url 'reporting:archive' report.id %}"

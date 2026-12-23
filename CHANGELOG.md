@@ -5,7 +5,85 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [7.4.0] - 23 December 2026
+
+### Added
+
+* Added the `saveDomain` GraphQL mutation to create or update domains (PR #1034)
+  * It accepts Unicode and Punycode names and stores them in canonical lowercase ASCII, using Punycode for internationalized labels
+* Added the `domainByName` GraphQL query for exact lookups by Unicode or Punycode (PR #1034)
+  * Equivalent spellings resolve to the same record under the caller's existing read permissions, including for scoped service tokens
+  * The query returns the canonical name
+* Added a **Locked** indicator for domains locked by the registrar (PR #1027)
+  * Checked-out domains show **Checked Out** alongside **Locked** in the library and domain details
+  * A registrar lock blocks checkout in the UI and GraphQL. After the registrar unlocks the domain, operators can clear the recorded lock in Edit Domain or through GraphQL without waiting for a sync
+  * VirusTotal can still check the domain and restore eligible health to **Healthy** while it is locked
+* Added health explanations for **Questionable** domains, VirusTotal burn attribution, and an **Allow VirusTotal recovery** checkbox (PR #1027)
+  * Recovery defaults on for new VirusTotal updates and off for manual health decisions
+* Added support for commenting on evidence and caption objects in the collaborative editor
+* Added a new _Comments_ button on the collaborative editor to open previews of all comment threads in a sidebar
+  * Defaults to showing unresolved threads
+  * Includes options to show resolved threads, jump to the thread, and open the thread directly from the sidebar
+
+### Changed
+
+* Domain and static server checkouts now enforce a project requirement
+  * If existing checkout rows are missing a project, migration 0066 reports their counts and sample IDs
+  * Assign the correct projects before retrying the migration
+  * This is technical debt that should not actually impact any legitimate checkouts
+* **Breaking GraphQL change.** Clients using the `user` or `manager` role must now use `checkoutServer` in place of `insert_serverCheckout` and `insert_serverCheckout_one` to create server checkouts.
+* **Breaking GraphQL change.** Clients using the `user` or `manager` role must now use `uploadEvidence` in place of `insert_evidence` and `insert_evidence_one`
+  * Further, evidence updates for these roles can no longer change `reportId` on evidence records
+* **Breaking GraphQL change.** Clients using the `user` or `manager` role must switch from generated domain insert and update mutations to `saveDomain` (PR #1034)
+  * Pass `domainId` for a partial update
+  * Bulk edits require one action per domain
+* Domain status fields no longer allow `null` values as this was undesirable for the current design
+  * Existing domains with `null` status values will migrate to the defaults
+* Separated domain health and registration from inventory status
+  * Inventory now uses **Available**, **Reserved**, and **Unavailable**
+  * Expired registrations block checkout and are hidden by default in the Domain Library
+* VirusTotal records tags such as `dga` for reference and uses malicious scanner verdicts and blocklisted vendor categories to identify burned domains
+  * It rechecks active burned domains and can restore rehabilitated domains after a clean report
+  * Missing or inconclusive reports preserve existing health status
+  * After a 404, scheduled and individual checks wait seven days before requesting the report again
+* New domain and static server checkouts reject completed projects in both the web forms and GraphQL
+* The web forms and GraphQL checkout actions require a direct project team assignment for new domain and static server checkouts, including for managers and admins
+
+### Fixed
+
+* Added accessible field labels to the domain and static server checkout forms
+* Objective reorder requests without a priority now return HTTP 400
+* Domain Slack reminders show the checkout end date and advise extending the checkout if needed
+  * Projects offer domain:server associations when they have a domain checkout and a checked-out static server or a transient server
+* Domain and static server checkouts keep their original project when edited through the web or GraphQL
+  * The connection form reports a stale server selection as a field error
+* Domain checkout releases and deletions report invalid registration dates and preserve the reservation
+  * Changing or clearing the client in either checkout form immediately clears old project choices
+* Managers can edit other operators’ domain and server checkouts through GraphQL
+  * Previously, they were restricted to only their checkouts, so this is not consistent with the web interface
+  * Checkout forms ignore late project date responses after the selection changes or the operator edits the dates
+* Domain and server checkout forms list each eligible project once and prompt users to choose another client if the selected client was deleted
+* Editing a domain checkout shows its health and expiration warnings
+* Extending a project on its last day also extends domain and static server checkouts still reserved through that day
+* Domain and static server checkouts keep their dates in order when a project is rescheduled
+  * GraphQL checkout edits reject inverted dates and require the client to match the selected project
+* Migration 0067 aligns existing checkout clients with their projects
+  * If it finds inverted checkout dates, it lists sample IDs so operators can correct the dates and retry
+* New static server checkouts require available inventory and an end date of today or later
+  * Active reservations protect inventory status during edits and imports
+* Releasing an overdue server preserves its recorded end date
+  * My Active Assets highlights domain and server checkouts ending tomorrow, and active-only monitoring selects checked-out servers
+* Scheduled domain releases now log and skip domains whose expiration date precedes their purchase date so other releases can proceed
+* Domain and static server checkout edits preserve the original asset in the web forms and GraphQL
+* Simultaneous static server checkouts reserve the server once. Releasing or deleting an older checkout preserves the current reservation.
+
+### Security
+
+* The checkout date endpoint now returns only the project start and end dates
+* Fixed a GraphQL permissions gap that allowed regular users to move project contacts to projects they could not access (PR #1036; Thanks to [@adam-palmer1](https://github.com/adam-palmer1) for reporting)
+* Removed the `insert_evidence` and `insert_evidence_one` GraphQL mutations for the `user` and `manager` roles to prevent clients from supplying arbitrary evidence file paths (PR #1036; Thanks to [@adam-palmer1](https://github.com/adam-palmer1) for reporting)
+  * File access and cleanup now validate that the path belongs to the evidence record’s report, including for existing records
+* Fixed a gap that could allow a user to re-order objectives for a project they could not see or access (PR #1037; Thanks to [@HLMLSAMDO](https://github.com/HLMLSAMDO) for reporting))
 
 ## [7.3.9] - 16 December 2026
 

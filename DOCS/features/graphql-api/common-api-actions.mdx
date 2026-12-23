@@ -23,7 +23,6 @@ For example, using Postman:
 
 5.  Click _Save_ and wait a bit for Postman to process the definitions
 
-
 In the _Collections_ tab, you can create requests with the newly created API. Select GraphQL as the format for the body and then select the API you just created from the dropdown list. Postman should auto-fetch the schema to enable auto-complete.
 
 
@@ -69,9 +68,47 @@ Both of these queries return the same result:
 
 Some queries and mutations have to break away from the above rules. These are special actions that trigger additional business logic before or after the action is completed.
 
+#### Creating and Updating Domains
+
+Use `saveDomain` to create or update a domain. The action accepts Unicode or Punycode and returns the canonical lowercase ASCII name used by domain queries and checkout relationships.
+
+```graphql
+mutation {
+  saveDomain(
+    domain: {
+      name: "bücher.example"
+      creation: "2026-01-01"
+      expiration: "2027-01-01"
+    }
+  ) {
+    id
+    name
+  }
+}
+```
+
+For the `user` and `manager` roles, replace generated domain insert and update mutations with `saveDomain`. Omit `domainId` to create a record. For a partial update, pass its ID and only the fields to change. Bulk updates require one action per domain. Use `registrarLocked` to update the registrar lock. Creating or renaming a record to a name that matches an existing domain returns a validation error.
+
+#### Looking up a domain by name
+
+Use `domainByName` for an exact lookup with the caller's domain read permissions:
+
+```graphql
+query {
+  domainByName(name: "BÜCHER.EXAMPLE.") {
+    id
+    name
+  }
+}
+```
+
+Unicode, Punycode, case variants, and a final dot resolve to the same record. The returned name is canonical ASCII (`xn--bcher-kva.example`). Missing domains and domains outside a service token's scope both return `null`. Invalid names produce a GraphQL error. Raw `domain(where: ...)` filters compare against the stored name directly.
+
 #### Domain and Server Checkouts
 
 The API uses `checkoutDomain` and `checkoutServer` mutations to prevent overlapping checkouts, attempts to checkout unavailable resources, and issues with bad dates. If a checkout passes all the checks, these actions also update the resource being checked out to mark them as unavailable.
+
+Both mutations require the caller to have a direct team assignment on the selected open project, including callers with the manager role.
 
 Likewise, there are matching `deleteDomainCheckout` and `deleteServerCheckout` mutations. As needed, these mutations set the domain or server back to the "available" status.
 

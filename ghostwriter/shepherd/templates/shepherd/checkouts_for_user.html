@@ -52,11 +52,16 @@
                       <div class="table-row-actions">
                         <a class="table-row-action" title="Edit domain checkout" aria-label="Edit domain checkout"
                            href="{% url 'shepherd:history_update' entry.id %}"><i class="fas fa-pen" aria-hidden="true"></i></a>
+                        {% if entry.has_started %}
                         <button type="button" class="table-row-action table-row-action-danger js-release-asset"
                                 title="Release domain" aria-label="Release domain"
                                 release-asset-csrftoken="{{ csrf_token }}"
                                 release-asset-url="{% url 'shepherd:ajax_domain_release' entry.id %}"
                                 release-asset-id="{{ entry.id }}"><i class="fas fa-undo" aria-hidden="true"></i></button>
+                        {% else %}
+                        <a class="table-row-action table-row-action-danger" title="Cancel future domain checkout"
+                           aria-label="Cancel future domain checkout" href="{% url 'shepherd:history_delete' entry.id %}"><i class="fas fa-trash" aria-hidden="true"></i></a>
+                        {% endif %}
                       </div>
                     </td>
                   </tr>
@@ -64,12 +69,11 @@
               </tbody>
             </table>
           </div>
-        {% else %}
-          <div class="empty-state">
+        {% endif %}
+          <div class="empty-state{% if domains %} d-none{% endif %}">
             <p class="empty-state-title">No active domains</p>
             <p class="empty-state-description">Domains checked out to you will appear here until they are released.</p>
           </div>
-        {% endif %}
       </section>
 
       <section class="detail-panel active-assets-panel" aria-labelledby="active-servers-heading">
@@ -106,11 +110,16 @@
                       <div class="table-row-actions">
                         <a class="table-row-action" title="Edit server checkout" aria-label="Edit server checkout"
                            href="{% url 'shepherd:server_history_update' entry.id %}"><i class="fas fa-pen" aria-hidden="true"></i></a>
+                        {% if entry.has_started %}
                         <button type="button" class="table-row-action table-row-action-danger js-release-asset"
                                 title="Release server" aria-label="Release server"
                                 release-asset-csrftoken="{{ csrf_token }}"
                                 release-asset-url="{% url 'shepherd:ajax_server_release' entry.id %}"
                                 release-asset-id="{{ entry.id }}"><i class="fas fa-undo" aria-hidden="true"></i></button>
+                        {% else %}
+                        <a class="table-row-action table-row-action-danger" title="Cancel future server checkout"
+                           aria-label="Cancel future server checkout" href="{% url 'shepherd:server_history_delete' entry.id %}"><i class="fas fa-trash" aria-hidden="true"></i></a>
+                        {% endif %}
                       </div>
                     </td>
                   </tr>
@@ -118,12 +127,11 @@
               </tbody>
             </table>
           </div>
-        {% else %}
-          <div class="empty-state">
+        {% endif %}
+          <div class="empty-state{% if servers %} d-none{% endif %}">
             <p class="empty-state-title">No active servers</p>
             <p class="empty-state-description">Servers checked out to you will appear here until they are released.</p>
           </div>
-        {% endif %}
       </section>
     </div>
   </div>
@@ -157,8 +165,17 @@
         data: { asset: assetId },
         success: function (data) {
           if (data.result === 'success') {
+            const $table = $row.closest('table');
+            const $panel = $table.closest('.active-assets-panel');
             $row.remove();
-            $action.closest('table').trigger('update');
+            const remaining = $table.find('tbody tr').length;
+            $panel.find('.active-assets-count').text(remaining);
+            if (remaining) {
+              $table.trigger('update');
+            } else {
+              $table.closest('.data-table-frame').remove();
+              $panel.find('.empty-state').removeClass('d-none');
+            }
           } else {
             $action.prop('disabled', false);
           }
@@ -166,8 +183,11 @@
             displayToastTop({type: data.result, string: data.message, title: 'Asset update'});
           }
         },
-        error: function () {
+        error: function (xhr) {
           $action.prop('disabled', false);
+          if (xhr.responseJSON?.message) {
+            displayToastTop({type: 'error', string: xhr.responseJSON.message, title: 'Asset update'});
+          }
         }
       });
     });

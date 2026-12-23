@@ -98,6 +98,128 @@
     margin-bottom: 1.5rem;
 }
 
+.collab-editor:has(> .collab-editor-workspace) {
+    container-type: inline-size;
+}
+
+.collab-editor-workspace {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 0;
+
+    > .collab-editor-content {
+        min-width: 0;
+    }
+}
+
+.gw-comments-pane-slot {
+    min-width: 0;
+    min-height: 0;
+
+    &:empty {
+        display: none;
+    }
+}
+
+.collab-editor .gw-comments-pane-toggle[aria-expanded="true"] {
+    background-color: color-mix(in srgb, var(--gw-engagement-violet, #6d70a7) 24%, transparent);
+}
+
+.gw-comments-pane {
+    display: flex;
+    flex-direction: column;
+    max-height: 38dvh;
+    overflow: hidden;
+    background: var(--gw-surface-muted, #f8f9fa);
+    border-bottom: 1px solid var(--gw-border, #dee2e6);
+    text-align: left;
+
+    .gw-comments-pane-header {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        align-items: center;
+        gap: 0.25rem 0.5rem;
+        padding: 0.55rem 0.75rem;
+        border-bottom: 1px solid var(--gw-border, #dee2e6);
+
+        h2 {
+            margin: 0;
+            color: var(--gw-text-strong, #202428);
+            font-size: 1rem;
+        }
+
+        label {
+            grid-column: 1 / -1;
+            margin-bottom: 0;
+            font-size: 0.85rem;
+        }
+    }
+
+    .gw-comments-pane-list {
+        display: grid;
+        align-content: start;
+        gap: 0.5rem;
+        min-height: 0;
+        overflow: auto;
+        padding: 0.65rem;
+        overflow-wrap: anywhere;
+    }
+
+    .gw-comments-pane-thread {
+        min-width: 0;
+        padding: 0.6rem;
+        border: 1px solid var(--gw-border, #dee2e6);
+        border-radius: var(--gw-radius-sm, 0.4rem);
+        background: var(--gw-surface, #fff);
+        font-size: 0.85rem;
+
+        &[aria-current="true"] {
+            border-color: var(--gw-engagement-violet, #6d70a7);
+        }
+
+        p {
+            margin: 0.35rem 0;
+            white-space: pre-wrap;
+        }
+    }
+
+    .gw-comments-pane-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.25rem;
+
+        button {
+            font-size: 0.8rem;
+            text-decoration: underline;
+        }
+    }
+}
+
+@container (min-width: 50rem) {
+    .collab-editor-workspace:has(> .gw-comments-pane-slot:not(:empty)) {
+        grid-template-columns: minmax(0, 1fr) clamp(16rem, 30%, 22rem);
+        grid-template-rows: minmax(0, 1fr);
+
+        > .gw-comments-pane-slot {
+            grid-column: 2;
+            grid-row: 1;
+        }
+
+        > .collab-editor-content {
+            grid-column: 1;
+            grid-row: 1;
+        }
+
+        .gw-comments-pane {
+            position: sticky;
+            top: calc(var(--gw-page-sticky-top, 0px) + var(--gw-editor-toolbar-height, 0px));
+            max-height: min(65dvh, calc(100dvh - var(--gw-page-sticky-top, 0px) - var(--gw-editor-toolbar-height, 0px)));
+            border-bottom: 0;
+            border-left: 1px solid var(--gw-border, #dee2e6);
+        }
+    }
+}
+
 // Dedicated report fields use a viewport-sized writing pane when there is room.
 // Small or short windows keep page scrolling and the sticky toolbar instead.
 @media (min-width: 768px) and (min-height: 700px) {
@@ -111,6 +233,11 @@
                 )
         );
         min-height: 20rem;
+
+        // Reserve the heading's full height even when the narrative overflows.
+        > .detail-page-heading {
+            flex: 0 0 auto;
+        }
 
         > .resource-form-shell,
         #collab-form-container,
@@ -160,7 +287,24 @@
                 top: 0;
             }
 
-            > .collab-editor-content {
+            > .collab-editor-workspace {
+                flex: 1 1 auto;
+                grid-template-rows: auto minmax(0, 1fr);
+
+                &:has(> .gw-comments-pane-slot:empty) {
+                    grid-template-rows: minmax(0, 1fr);
+                }
+
+                @container (min-width: 50rem) {
+                    grid-template-rows: minmax(0, 1fr);
+
+                    .gw-comments-pane {
+                        max-height: 100%;
+                    }
+                }
+            }
+
+            .collab-editor-content {
                 flex: 1 1 auto;
                 min-height: 0;
                 overflow: auto;
@@ -399,20 +543,21 @@
     .node-evidence {
         width: 100%;
     }
-    .node-evidence.ProseMirror-selectednode .richtext-evidence {
-        color: #fff;
-        background-color: #88c;
-
-        pre.richtext-evidence-text {
-            color: #222;
-        }
-    }
-    .node-evidence.ProseMirror-selectednode
-        .richtext-evidence
-        .richtext-evidence-missing {
-        color: #fff;
+    :is(.node-evidence, .node-caption).ProseMirror-selectednode > .richtext-evidence {
+        background-color: color-mix(
+            in srgb,
+            var(--gw-surface-muted, #ddd) 91%,
+            var(--gw-text-strong, #202428)
+        );
+        outline: 2px solid color-mix(
+            in srgb,
+            var(--gw-border, #aaa) 55%,
+            var(--gw-text-strong, #202428)
+        );
+        outline-offset: -2px;
     }
     .richtext-evidence {
+        position: relative;
         display: flex;
         flex-direction: column;
         align-items: center;
@@ -424,6 +569,7 @@
         background-color: var(--gw-surface-muted, #ddd);
 
         &:has(.richtext-evidence-prefix) {
+            --gw-caption-gutter: 0.75rem;
             padding: 0.25rem;
         }
 
@@ -433,6 +579,10 @@
             object-fit: contain;
             cursor: pointer;
         }
+        [data-drag-handle][draggable="true"] {
+            cursor: grab;
+        }
+
         .richtext-evidence-no-preview {
             font-size: larger;
         }
@@ -441,7 +591,29 @@
             color: #f77;
         }
         .richtext-evidence-prefix {
-            color: #6d70a7;
+            color: var(--gw-text-strong, #303943);
+
+            code {
+                color: inherit;
+            }
+        }
+        .gw-caption-header:has(> .gw-evidence-comment-button) {
+            display: grid;
+            grid-template-columns: 2.25rem minmax(0, 1fr) 2.25rem;
+            align-items: center;
+            gap: 0.5rem;
+            width: 100%;
+            padding: 0.5rem var(--gw-caption-gutter) 0;
+
+            .richtext-evidence-prefix {
+                grid-column: 2;
+                overflow-wrap: anywhere;
+            }
+
+            .gw-evidence-comment-button {
+                position: relative;
+                inset: auto;
+            }
         }
         .richtext-evidence-text-field {
             border: 1px solid #aaa;
@@ -462,11 +634,20 @@
                 display: block;
             }
         }
+        > .gw-caption-header + .richtext-evidence-text-field {
+            width: calc(100% - var(--gw-caption-gutter) * 2);
+        }
         .richtext-evidence-help {
             margin-top: 0.5rem;
         }
         .richtext-evidence-name {
             margin-bottom: 0.5rem;
+        }
+        &:has(> .gw-evidence-comment-button) {
+            > :is(.richtext-evidence-name, .richtext-evidence-missing) {
+                max-inline-size: calc(100% - 4.5rem);
+                overflow-wrap: anywhere;
+            }
         }
         .richtext-evidence-caption {
             margin-top: 0.5rem;
@@ -474,7 +655,7 @@
         pre.richtext-evidence-text {
             border: 1px solid var(--gw-border, #aaa);
             background-color: var(--gw-surface, #fafafa);
-            color: inherit;
+            color: var(--gw-text-strong, var(--main-txt-color, #202428));
             border-radius: 0.5rem;
             padding: 0.5rem 1rem;
             margin-top: 0.5rem;
@@ -487,6 +668,10 @@
             font-size: 0.85em;
             max-height: 300px;
             overflow-y: auto;
+
+            code {
+                color: inherit;
+            }
         }
     }
 
@@ -1990,16 +2175,92 @@ ul.collab-focused-users {
     }
 }
 
-// Comment mark — active (unresolved) comments get a yellow background
+// Text marks and evidence buttons share the unresolved comment colors.
+.gw-comment,
+.gw-evidence-comment-button {
+    --gw-comment-highlight: #fff3b0;
+    --gw-comment-edge: #f0ad00;
+}
+
+[data-theme="dark"] :is(.gw-comment, .gw-evidence-comment-button) {
+    --gw-comment-highlight: #4a3e00;
+    --gw-comment-edge: #c8940a;
+}
+
 .gw-comment {
-    background-color: #fff3b0;
-    border-bottom: 2px solid #f0ad00;
+    background-color: var(--gw-comment-highlight);
+    border-bottom: 2px solid var(--gw-comment-edge);
     cursor: pointer;
 }
 
-[data-theme="dark"] .gw-comment {
-    background-color: #4a3e00;
-    border-bottom-color: #c8940a;
+.collab-editor .gw-evidence-comment-button {
+    position: absolute;
+    inset-block-start: 0.75rem;
+    inset-inline-end: 1rem;
+    display: grid;
+    place-items: center;
+    inline-size: 2.25rem;
+    block-size: 2.25rem;
+    margin: 0;
+    padding: 0;
+    color: var(--gw-text-strong, #202428);
+    background-color: var(--gw-surface, #fff);
+    border: 1px solid color-mix(
+        in srgb,
+        var(--gw-text-strong, #202428) 55%,
+        var(--gw-border, #aaa)
+    );
+    border-radius: var(--gw-radius-sm, 0.4rem);
+
+    &:not(:disabled):hover {
+        background-color: color-mix(
+            in srgb,
+            var(--gw-surface, #fff) 90%,
+            var(--gw-engagement-violet, #6d70a7)
+        );
+        border-color: var(--gw-engagement-violet, #6d70a7);
+    }
+
+    &[data-comment-status="open"] {
+        color: var(--gw-text-strong, #202428);
+        background-color: var(--gw-comment-highlight);
+        border-color: var(--gw-comment-edge);
+
+        &:hover {
+            background-color: color-mix(
+                in srgb,
+                var(--gw-comment-highlight) 88%,
+                var(--gw-comment-edge)
+            );
+        }
+    }
+
+    .gw-evidence-comment-count {
+        position: absolute;
+        inset-block-start: -0.4rem;
+        inset-inline-end: -0.4rem;
+        min-inline-size: 1.15rem;
+        padding: 0.1rem 0.25rem;
+        border: 2px solid var(--gw-surface, #fff);
+        border-radius: 999px;
+        color: var(--gw-ghost-ink, #151718);
+        background-color: var(--gw-signal-amber, #d7a449);
+        font-size: 0.65rem;
+        font-weight: 700;
+        line-height: 1;
+        font-variant-numeric: tabular-nums;
+        pointer-events: none;
+    }
+
+    &[data-comment-status="resolved"] .gw-evidence-comment-count {
+        background-color: var(--gw-text-strong, #303943);
+        color: var(--gw-surface, #fff);
+    }
+
+    &:focus-visible {
+        outline: 2px solid var(--gw-engagement-violet, #6d70a7);
+        outline-offset: 2px;
+    }
 }
 
 // Resolved comments lose the highlight but the data stays in the DOM

@@ -1,8 +1,12 @@
 """This contains all the ``import_export`` model resources used by the Shepherd application."""
 
+# Django Imports
+from django.db import transaction
+
 # 3rd Party Libraries
 from import_export import resources
 from import_export.fields import Field
+from import_export.instance_loaders import ModelInstanceLoader
 from import_export.widgets import ForeignKeyWidget
 from taggit.models import Tag
 
@@ -17,6 +21,11 @@ from ghostwriter.shepherd.models import (
     StaticServer,
     WhoisStatus,
 )
+
+
+class InventoryImportLoader(ModelInstanceLoader):
+    def get_queryset(self):
+        return super().get_queryset().select_for_update(of=("self",))
 
 
 class DomainResource(resources.ModelResource):
@@ -44,10 +53,33 @@ class DomainResource(resources.ModelResource):
     def before_import_row(self, row, **kwargs):
         taggit_before_import_row(row)
 
+    def import_field(self, field, instance, row, is_m2m=False, **kwargs):
+        """
+        Skip updating domain status unless this is a new record. Otherwise, a checked out domain could be changed to
+        Available or Reserved. The import may be out of sync with the live library, but new records can have any status
+        specified in the import.
+        """
+        if field.attribute == "domain_status" and not instance._state.adding:
+            return
+        super().import_field(field, instance, row, is_m2m, **kwargs)
+
+    @transaction.atomic
+    def import_row(self, row, instance_loader, **kwargs):
+        return super().import_row(row, instance_loader, **kwargs)
+
     class Meta:
         model = Domain
+        instance_loader_class = InventoryImportLoader
         skip_unchanged = False
-        exclude = ("last_used_by", "last_health_check", "vt_permalink")
+        exclude = (
+            "last_used_by",
+            "last_health_check",
+            "vt_permalink",
+            "virustotal_burned",
+            "virustotal_recovery",
+            "virustotal_review_revision",
+            "virustotal_retry_after",
+        )
 
         export_order = (
             "id",
@@ -90,8 +122,18 @@ class StaticServerResource(resources.ModelResource):
     def before_import_row(self, row, **kwargs):
         taggit_before_import_row(row)
 
+    @transaction.atomic
+    def import_row(self, row, instance_loader, **kwargs):
+        return super().import_row(row, instance_loader, **kwargs)
+
+    def import_field(self, field, instance, row, is_m2m=False, **kwargs):
+        if field.attribute == "server_status" and not instance._state.adding and instance.has_active_checkout():
+            return
+        super().import_field(field, instance, row, is_m2m, **kwargs)
+
     class Meta:
         model = StaticServer
+        instance_loader_class = InventoryImportLoader
         skip_unchanged = False
         exclude = ("last_used_by",)
 

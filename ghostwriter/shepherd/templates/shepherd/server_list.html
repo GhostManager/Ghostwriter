@@ -70,7 +70,7 @@
                   <td class="align-middle text-start" data-label="Name">
                     {% if server.name %}{{ server.name|bleach }}{% else %}<span class="text-muted">Not set</span>{% endif %}
                   </td>
-                  {% if server.server_status.server_status == "Available" %}
+                  {% if server.can_checkout %}
                     <td class="align-middle text-start" data-label="Status">
                       <span class="library-tag library-tag-success">
                         <i class="fas fa-check-circle" aria-hidden="true"></i>{{ server.server_status }}
@@ -105,7 +105,7 @@
                               onclick="openModal('#server_detail_{{ server.id }}')">
                         <i class="fas fa-eye" aria-hidden="true"></i>
                       </button>
-                      {% if server.server_status.server_status == "Available" %}
+                      {% if server.can_checkout %}
                         <a class="report-row-action" href="{% url 'shepherd:server_checkout' server.id %}"
                            title="Check out server" aria-label="Check out {{ server.ip_address }}">
                           <i class="fas fa-sign-out-alt" aria-hidden="true"></i>

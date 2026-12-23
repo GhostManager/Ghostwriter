@@ -340,3 +340,41 @@ type uploadOplogRecordingResult {
   id: Int!
   oplogEntryId: Int
 }
+
+type Mutation {
+  saveDomain(domain: DomainWriteInput!, domainId: Int): SaveDomainResponse
+}
+
+input DomainWriteInput {
+  name: String
+  autoRenew: Boolean
+  burnedExplanation: String
+  categorization: jsonb
+  creation: date
+  description: String
+  dns: jsonb
+  domainStatusId: Int
+  expiration: date
+  expired: Boolean
+  extraFields: jsonb
+  healthStatusId: Int
+  lastHealthCheck: date
+  registrar: String
+  registrarLocked: Boolean
+  resetDns: Boolean
+  whoisStatusId: Int
+}
+
+type SaveDomainResponse {
+  id: Int!
+  name: String!
+}
+
+type Query {
+  domainByName(name: String!): DomainLookupResult
+}
+
+type DomainLookupResult {
+  id: Int!
+  name: String!
+}
