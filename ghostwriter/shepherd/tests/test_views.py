@@ -3037,7 +3037,7 @@ class LoadProjectViewTests(TestCase):
 
 
 class CheckoutAssignmentViewTests(TestCase):
-    def test_checkout_forms_require_a_direct_assignment(self):
+    def test_checkout_forms_label_fields_and_require_a_direct_assignment(self):
         project = ProjectFactory()
         invitee = UserFactory()
         manager = UserFactory(role="manager")
@@ -3062,6 +3062,14 @@ class CheckoutAssignmentViewTests(TestCase):
         ):
             with self.subTest(route=route):
                 url = reverse(f"shepherd:{route}", args=[asset.pk])
+                self.client.force_login(invitee)
+                response = self.client.get(url)
+                soup = BeautifulSoup(response.content, "html.parser")
+                for field in ("client", "project", "activity_type", "start_date", "end_date", "description"):
+                    label = soup.select_one(f'label[for="id_{field}"]')
+                    self.assertIsNotNone(label, field)
+                    self.assertTrue(label.get_text(strip=True).strip("*"), field)
+
                 for user in (invitee, manager):
                     self.client.force_login(user)
                     response = self.client.post(url, {**common, **fields})

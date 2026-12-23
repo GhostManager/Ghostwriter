@@ -65,20 +65,15 @@ class CheckoutForm(forms.ModelForm):
         clients = get_client_list(user)
         self.fields["client"].queryset = clients
         self.fields["client"].empty_label = "-- Select a Client --"
-        self.fields["client"].label = ""
 
         self.fields["activity_type"].empty_label = "-- Select Activity --"
-        self.fields["activity_type"].label = ""
         self.fields["project"].empty_label = "-- Select a Client First --"
-        self.fields["project"].label = ""
         self.fields["project"].queryset = Project.objects.none()
         self.fields["start_date"].widget.input_type = "date"
         self.fields["end_date"].widget.input_type = "date"
         self.fields["description"].widget.attrs["placeholder"] = "This domain will be used for..."
-        self.fields["description"].label = ""
         self.helper = FormHelper()
         self.helper.form_method = "post"
-        self.helper.form_show_labels = False
         self.helper.form_show_errors = False
         self.helper.attrs = {
             "data-projects-url": data_projects_url,

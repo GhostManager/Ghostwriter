@@ -487,7 +487,6 @@ class ServerCheckoutForm(forms.ModelForm):
         clients = get_client_list(user)
         self.fields["client"].queryset = clients
         self.fields["client"].empty_label = "-- Select a Client --"
-        self.fields["client"].label = ""
 
         self.fields["activity_type"].empty_label = "-- Select Activity --"
         self.fields["activity_type"].label = "Activity Type"
