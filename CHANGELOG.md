@@ -83,7 +83,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * Fixed a GraphQL permissions gap that allowed regular users to move project contacts to projects they could not access (PR #1036; Thanks to [@adam-palmer1](https://github.com/adam-palmer1) for reporting)
 * Removed the `insert_evidence` and `insert_evidence_one` GraphQL mutations for the `user` and `manager` roles to prevent clients from supplying arbitrary evidence file paths (PR #1036; Thanks to [@adam-palmer1](https://github.com/adam-palmer1) for reporting)
   * File access and cleanup now validate that the path belongs to the evidence record’s report, including for existing records
-* Fixed a gap that could allow a user to re-order objectives for a project they could not see or access
+* Fixed a gap that could allow a user to re-order objectives for a project they could not see or access (PR #1037; Thanks to [@HLMLSAMDO](https://github.com/HLMLSAMDO) for reporting))
 
 ## [7.3.9] - 16 December 2026
 
