@@ -903,6 +903,21 @@ class DomainHealthTaskTests(TestCase):
                 self.assertEqual(valid.domain_status.domain_status, "Unavailable" if dry_run else "Available")
         reset_dns.assert_not_called()
 
+    @patch("ghostwriter.shepherd.tasks.SlackNotification")
+    def test_reminder_uses_checkout_end_date_when_project_ends_later(self, slack):
+        tomorrow = date.today() + timedelta(days=1)
+        Domain.objects.filter(pk=self.domain.pk).update(domain_status=DomainStatusFactory(domain_status="Unavailable"))
+        checkout = HistoryFactory(domain=self.domain, end_date=tomorrow, project__end_date=tomorrow + timedelta(days=7))
+        slack.return_value.enabled = True
+        slack.return_value.send_msg.return_value = None
+
+        release_domains()
+
+        slack.return_value.send_msg.assert_called_once_with(
+            f"Your checkout for {self.domain.name} ends on {tomorrow}. Extend the checkout if you still need the domain.",
+            checkout.project.slack_channel,
+        )
+
     def test_release_reads_extended_end_date_under_checkout_lock(self):
         unavailable = DomainStatusFactory(domain_status="Unavailable")
         Domain.objects.filter(pk=self.domain.pk).update(domain_status=unavailable)

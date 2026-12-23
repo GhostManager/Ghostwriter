@@ -220,9 +220,8 @@ def release_domains(no_action=False):
                 if no_action or release_date != today + timedelta(days=1) or not slack.enabled:
                     continue
                 message = (
-                    f"Reminder: your project is ending soon and your domain, {domain.name}, will be released "
-                    f"when it does. If your project is still ending after EOB on {release_date}, "
-                    "you don't need to do anything!"
+                    f"Your checkout for {domain.name} ends on {release_date}. "
+                    "Extend the checkout if you still need the domain."
                 )
             else:
                 result = domain_updates[domain.pk] = {
