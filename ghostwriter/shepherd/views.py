@@ -1,7 +1,6 @@
 """This contains all the views used by the Shepherd application."""
 
 # Standard Libraries
-import json
 import logging.config
 from datetime import date, datetime
 
@@ -9,7 +8,6 @@ from datetime import date, datetime
 from django import forms
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.core import serializers
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Case, DateField, OuterRef, Q, Subquery, When
@@ -129,24 +127,16 @@ class AjaxLoadProjects(RoleBasedAccessControlMixin, View):
 
 
 class AjaxLoadProject(RoleBasedAccessControlMixin, View):
-    """
-    Retrieve individual :model:`rolodex.Project` and return it as JSON.
-
-    **Context**
-
-    ``project``
-        Individual :model:`rolodex.Project`
-    """
+    """Return the project dates used to prefill a checkout form."""
 
     def get(self, request, *args, **kwargs):
         project_id = request.GET.get("project", None)
         if project_id:
             try:
                 project_id = int(project_id)
-                project = Project.objects.get(id=project_id)
+                project = Project.objects.only("start_date", "end_date", "complete").get(id=project_id)
                 if project.user_can_view(request.user):
-                    data = serializers.serialize("json", [project])
-                    return JsonResponse(json.loads(data), safe=False)
+                    return JsonResponse({"start_date": project.start_date, "end_date": project.end_date})
                 return ForbiddenJsonResponse()
             except (Project.DoesNotExist, ValueError):
                 logger.error("Received bad primary key value for project: %s", project_id)

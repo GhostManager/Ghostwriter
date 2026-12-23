@@ -21,13 +21,14 @@ test("checkout dates follow the latest selection and preserve manual edits", () 
         const template = read("../../ghostwriter/shepherd/templates/snippets/checkout_project_dates.html");
         window.eval(template.replace(/<\/?script>/g, ""));
         const select = (project) => $("#id_project").val(project).trigger("change");
-        const dates = (day) => [{ fields: { start_date: day, end_date: day } }];
+        const dates = (start, end = start) => ({ start_date: start, end_date: end });
 
         select("A");
         select("B");
-        replies[1](dates("2026-05-10"));
+        replies[1](dates("2026-05-10", "2026-05-20"));
         replies[0](dates("2026-04-10"));
         assert.equal($("#id_start_date").val(), "2026-05-10");
+        assert.equal($("#id_end_date").val(), "2026-05-20");
 
         select("A");
         $("#id_end_date").val("2026-06-01").trigger("input");

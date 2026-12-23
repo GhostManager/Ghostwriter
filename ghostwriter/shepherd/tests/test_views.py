@@ -3005,10 +3005,17 @@ class LoadProjectViewTests(TestCase):
         response = self.client_auth.get(self.uri)
         self.assertEqual(response.status_code, 200)
 
-    def test_project_data_access(self):
-        response = self.client_mgr.get(self.uri)
-        json_data = response.json()[0]
-        self.assertEqual(json_data["fields"]["codename"], self.project.codename)
+    def test_project_response_contains_only_checkout_dates(self):
+        self.project.bloodhound_api_key_id = "example-id"
+        self.project.bloodhound_api_key_token = "example-token"
+        self.project.save(update_fields=["bloodhound_api_key_id", "bloodhound_api_key_token"])
+        ProjectAssignmentFactory(project=self.project, operator=self.user)
+        response = self.client_auth.get(self.uri)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json(),
+            {"start_date": self.project.start_date.isoformat(), "end_date": self.project.end_date.isoformat()},
+        )
 
     def test_bad_parameters(self):
         response = self.client_mgr.get(f"{self.uri}foo")

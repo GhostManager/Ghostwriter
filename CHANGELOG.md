@@ -78,6 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+* The checkout date endpoint now returns only the project start and end dates
 * Fixed a GraphQL permissions gap that allowed regular users to move project contacts to projects they could not access (PR #1036; Thanks to [@adam-palmer1](https://github.com/adam-palmer1) for reporting)
 * Removed the `insert_evidence` and `insert_evidence_one` GraphQL mutations for the `user` and `manager` roles to prevent clients from supplying arbitrary evidence file paths (PR #1036; Thanks to [@adam-palmer1](https://github.com/adam-palmer1) for reporting)
   * File access and cleanup now validate that the path belongs to the evidence record’s report, including for existing records

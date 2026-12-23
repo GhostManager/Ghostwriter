@@ -7,9 +7,9 @@
       const request = ++revision;
       if (!this.value) return;
       $.getJSON($("#checkout-form").attr("data-project-url"), {project: this.value}, (data) => {
-        if (request !== revision || !data.length) return;
-        $("#id_start_date").val(data[0].fields.start_date);
-        $("#id_end_date").val(data[0].fields.end_date);
+        if (request !== revision) return;
+        $("#id_start_date").val(data.start_date);
+        $("#id_end_date").val(data.end_date);
       });
     });
   })();
