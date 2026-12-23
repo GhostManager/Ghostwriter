@@ -254,7 +254,10 @@ def ajax_update_project_objectives(request):
     if request.method == "POST":
         data = request.POST.get("positions")
         project_id = request.POST.get("project")
-        priority_class = request.POST.get("priority").replace("_priority", "")
+        priority_class = request.POST.get("priority")
+        if not priority_class:
+            return JsonResponse({"result": "error", "message": "A priority is required."}, status=400)
+        priority_class = priority_class.replace("_priority", "")
         project_instance = get_object_or_404(Project, id=project_id)
         if not project_instance.user_can_edit(request.user):
             return ForbiddenJsonResponse()

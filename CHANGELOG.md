@@ -52,6 +52,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 * Added accessible field labels to the domain and static server checkout forms
+* Objective reorder requests without a priority now return HTTP 400
 * Domain Slack reminders show the checkout end date and advise extending the checkout if needed
   * Projects offer domain:server associations when they have a domain checkout and a checked-out static server or a transient server
 * Domain and static server checkouts keep their original project when edited through the web or GraphQL

@@ -251,6 +251,19 @@ class ProjectObjectiveOrderViewTests(TestCase):
                     self.assertEqual(objective.position, position)
                     self.assertEqual(objective.priority_id, self.original_priority.pk)
 
+    def test_missing_priority_rejects_order_without_updating_objectives(self):
+        response = self.client.post(
+            self.uri,
+            {"project": self.project.pk, "positions": json.dumps([str(self.second.pk), str(self.first.pk)])},
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json(), {"result": "error", "message": "A priority is required."})
+        for position, objective in enumerate((self.first, self.second), start=1):
+            objective.refresh_from_db()
+            self.assertEqual(objective.position, position)
+            self.assertEqual(objective.priority_id, self.original_priority.pk)
+
     def test_reorders_objectives_and_ignores_non_objective_rows(self):
         response = self.post_order(
             [str(self.second.pk), f"ignore-{self.second.pk}", "secondary_placeholder", str(self.first.pk)]
