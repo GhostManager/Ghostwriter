@@ -5,6 +5,14 @@ import { Window } from "happy-dom";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 
+function runCheckoutTemplateScript(window, filename) {
+    const template = window.document.createElement("template");
+    template.innerHTML = read(`../../ghostwriter/shepherd/templates/snippets/${filename}`);
+    const scripts = template.content.querySelectorAll("script:not([src])");
+    assert.equal(scripts.length, 1, `Expected one inline script in ${filename}`);
+    window.eval(scripts[0].textContent);
+}
+
 test("checkout dates follow the latest selection and preserve manual edits", () => {
     const window = new Window({ settings: { enableJavaScriptEvaluation: true } });
     try {
@@ -18,8 +26,7 @@ test("checkout dates follow the latest selection and preserve manual edits", () 
         const $ = window.jQuery;
         const replies = [];
         $.getJSON = (_url, _params, callback) => replies.push(callback);
-        const template = read("../../ghostwriter/shepherd/templates/snippets/checkout_project_dates.html");
-        window.eval(template.replace(/<\/?script>/g, ""));
+        runCheckoutTemplateScript(window, "checkout_project_dates.html");
         const select = (project) => $("#id_project").val(project).trigger("change");
         const dates = (start, end = start) => ({ start_date: start, end_date: end });
 
@@ -56,8 +63,7 @@ test("changing or clearing the client discards stale project choices", () => {
         const $ = window.jQuery;
         const replies = [];
         $.get = (_url, _params, callback) => replies.push(callback);
-        const template = read("../../ghostwriter/shepherd/templates/snippets/checkout_projects.html");
-        window.eval(template.replace(/<\/?script>/g, ""));
+        runCheckoutTemplateScript(window, "checkout_projects.html");
         const select = (client) => $("#id_client").val(client).trigger("change");
         const options = () => $("#id_project option").map((_, item) => item.value).get().join(",");
         select("A");
