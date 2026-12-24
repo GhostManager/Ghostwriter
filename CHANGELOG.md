@@ -27,7 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * Added the option to cycle through letter casing in the WYSIWYG editor (PR #1040)
   * Use SHIFT+F3 (like in Microsoft Word) to cycle the casing of selected text
   * Casing will cycle through title case » uppercase » lowercase
-  * Casing preserves characters `ß`or `և` for names, but there are many other charatcers this version does not acocunt for
+  * Casing preserves characters `ß` or `և` for names, but there are many other characters this version does not account for
   * If you encounter an issue with a character you commonly use, please contact the Ghostwriter team
 
 ### Changed
