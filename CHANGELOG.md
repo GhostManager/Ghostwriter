@@ -24,7 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * Added a new _Comments_ button on the collaborative editor to open previews of all comment threads in a sidebar
   * Defaults to showing unresolved threads
   * Includes options to show resolved threads, jump to the thread, and open the thread directly from the sidebar
-* Added the option to cycle through letter casing in the WYSIWYG editor
+* Added the option to cycle through letter casing in the WYSIWYG editor (PR #1040)
   * Use SHIFT+F3 (like in Microsoft Word) to cycle the casing of selected text
   * Casing will cycle through title case » uppercase » lowercase
   * Casing preserves characters `ß`or `և` for names, but there are many other charatcers this version does not acocunt for
