@@ -561,6 +561,13 @@ export function Toolbar(props: {
                     <FormatButton
                         menuItem
                         editor={editor}
+                        chain={(c) => c.changeCase("cycle")}
+                    >
+                        Cycle Text Case (Shift+F3)
+                    </FormatButton>
+                    <FormatButton
+                        menuItem
+                        editor={editor}
                         chain={(c) => c.changeCase("lower")}
                     >
                         Lowercase Text
