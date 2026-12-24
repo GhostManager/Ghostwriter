@@ -37,7 +37,7 @@
         "prettier": "^3.5.0",
         "sass": "^1.83.4",
         "typescript": "^5.7.3",
-        "vite": "^8.3.5"
+        "vite": "^8.4.5"
     },
     "dependencies": {
         "@apollo/client": "^3.13.1",
