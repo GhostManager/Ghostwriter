@@ -61,7 +61,7 @@ export async function renderEditor(
             return;
         }
         await route.fulfill({
-            contentType: "text/html",
+            contentType: "text/html; charset=utf-8",
             body: `<html data-theme="${theme}" data-bs-theme="${theme}"><body><div class="wrapper">
                 <nav id="sidebar">Navigation</nav>
                 <main id="content">
