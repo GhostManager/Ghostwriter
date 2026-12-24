@@ -3,11 +3,15 @@ import logging
 from datetime import date, timedelta
 
 # Django Imports
+from django.contrib import admin
 from django.test import TestCase
+
+from tablib import Dataset
 
 # Ghostwriter Libraries
 from ghostwriter.factories import (
     AuxServerAddressFactory,
+    ClientFactory,
     DomainFactory,
     DomainNoteFactory,
     DomainServerConnectionFactory,
@@ -22,6 +26,7 @@ from ghostwriter.factories import (
     TransientServerFactory,
     UserFactory,
 )
+from ghostwriter.shepherd.resources import StaticServerResource
 from ghostwriter.shepherd.forms import (
     BurnForm,
     CheckoutForm,
@@ -146,6 +151,49 @@ class CheckoutFormTests(TestCase):
         form = self.form_data(**checkout.__dict__, user=self.user)
         self.assertTrue(form.is_valid())
 
+    def test_project_choices_require_project_access(self):
+        ProjectFactory(client=self.project.client)
+        checkout = HistoryFactory(client=self.project.client, project=self.project, domain=self.domain)
+        forms = (
+            self.form_data(**checkout.__dict__, user=self.user),
+            CheckoutForm(user=self.user, instance=checkout),
+        )
+        for form in forms:
+            with self.subTest(bound=form.is_bound):
+                self.assertQuerySetEqual(form.fields["project"].queryset, [self.project])
+
+    def test_edit_preserves_project_despite_submitted_reassignment(self):
+        checkout = HistoryFactory(project=self.project)
+        other = ProjectFactory(client=self.project.client)
+        ProjectAssignmentFactory(project=other, operator=self.user)
+        data = self.form_data(**checkout.__dict__, user=self.user).data
+        data.update(project=other.pk, client=ClientFactory().pk)
+        form = CheckoutForm(user=self.user, instance=checkout, data=data)
+        self.assertTrue(form.is_valid(), form.errors)
+        form.save()
+        checkout.refresh_from_db()
+        self.assertEqual(checkout.project_id, self.project.pk)
+        self.assertEqual(checkout.client_id, self.project.client_id)
+
+    def test_completed_project_is_allowed_only_when_editing_checkout(self):
+        self.project.complete = True
+        self.project.save(update_fields=["complete"])
+        checkout = HistoryFactory(client=self.project.client, project=self.project, domain=self.domain)
+        form = self.form_data(**checkout.__dict__, user=self.user)
+
+        self.assertFalse(form.is_valid())
+        self.assertTrue(form.has_error("project", "invalid_choice"))
+
+        edit_form = CheckoutForm(user=self.user, instance=checkout, data=form.data)
+        self.assertTrue(edit_form.is_valid(), edit_form.errors)
+
+    def test_invalid_start_date_preserves_field_error(self):
+        checkout = HistoryFactory(client=self.project.client, project=self.project, domain=self.domain)
+        data = dict(checkout.__dict__, start_date="invalid", end_date=date.today())
+        form = self.form_data(**data, user=self.user)
+        self.assertEqual(set(form.errors), {"start_date"})
+        self.assertTrue(form.has_error("start_date", "invalid"))
+
     def test_invalid_dates(self):
         end_date = date.today()
         start_date = date.today() + timedelta(days=20)
@@ -153,14 +201,28 @@ class CheckoutFormTests(TestCase):
             client=self.project.client,
             project=self.project,
             domain=self.domain,
-            start_date=start_date,
-            end_date=end_date,
         )
-        form = self.form_data(**checkout.__dict__, user=self.user)
+        data = dict(checkout.__dict__, start_date=start_date, end_date=end_date)
+        form = self.form_data(**data, user=self.user)
         errors = form["end_date"].errors.as_data()
 
         self.assertEqual(len(errors), 1)
         self.assertEqual(errors[0].code, "invalid")
+
+    def test_new_checkout_cannot_end_in_the_past(self):
+        checkout = HistoryFactory(
+            client=self.project.client,
+            project=self.project,
+            domain=self.domain,
+            start_date=date.today() - timedelta(days=2),
+            end_date=date.today() - timedelta(days=1),
+        )
+        form = self.form_data(**checkout.__dict__, user=self.user)
+        self.assertEqual(form["end_date"].errors, ["A new domain checkout cannot end in the past."])
+
+        checkout.end_date = date.today()
+        form = self.form_data(**checkout.__dict__, user=self.user)
+        self.assertTrue(form.is_valid())
 
     def test_unavailable_domain(self):
         checkout = HistoryFactory(
@@ -183,12 +245,14 @@ class CheckoutFormTests(TestCase):
         self.assertEqual(len(errors), 1)
         self.assertEqual(errors[0].code, "expired")
 
-        # A domain with an expiration date in the past that is set to auto-renew should pass validation
+        # An overdue recorded date blocks checkout even with auto-renew enabled.
         checkout = HistoryFactory(
             client=self.project.client, project=self.project, domain=self.auto_renew_expired_domain
         )
         form = self.form_data(**checkout.__dict__, user=self.user)
-        self.assertTrue(form.is_valid())
+        errors = form["domain"].errors.as_data()
+        self.assertEqual(len(errors), 1)
+        self.assertEqual(errors[0].code, "expired")
 
         # A domain flagged as expired should fail validation even with a good expiration date
         checkout = HistoryFactory(client=self.project.client, project=self.project, domain=self.set_expired_domain)
@@ -386,6 +450,13 @@ class DomainLinkFormTests(TestCase):
         errors = form.errors.as_data()
         self.assertEqual(len(errors), 1)
         self.assertEqual(errors["__all__"][0].code, "invalid_selection")
+
+    def test_stale_server_choice_preserves_field_error(self):
+        for field in ("static_server", "transient_server"):
+            with self.subTest(field=field):
+                form = self.form_data(domain_id=self.domain.pk, **{field + "_id": -1})
+                self.assertTrue(form.has_error(field, "invalid_choice"))
+                self.assertEqual(set(form.errors), {field})
 
     def test_selecting_zero_servers(self):
         link = self.link_dict.copy()
@@ -640,6 +711,35 @@ class ServerFormTests(TestCase):
             },
         )
 
+    def test_active_checkout_preserves_status_during_metadata_edit(self):
+        self.server.server_status = ServerStatusFactory(server_status="Unavailable")
+        self.server.save()
+        ServerHistoryFactory(server=self.server)
+        data = self.form_data(**self.server.__dict__).data
+        data.update(name="renamed.example", server_status=ServerStatusFactory(server_status="Available").pk)
+        form = ServerForm(data=data, instance=self.server)
+        self.assertTrue(form.is_valid(), form.errors)
+        form.save()
+        self.server.refresh_from_db()
+        self.assertEqual(self.server.name, "renamed.example")
+        self.assertEqual(self.server.server_status.server_status, "Unavailable")
+
+    def test_inventory_import_and_admin_preserve_active_reservation(self):
+        unavailable = ServerStatusFactory(server_status="Unavailable")
+        available = ServerStatusFactory(server_status="Available")
+        self.server.server_status = unavailable
+        self.server.save()
+        ServerHistoryFactory(server=self.server)
+        server_admin = admin.site._registry[type(self.server)]
+        self.assertIn("server_status", server_admin.get_readonly_fields(None, self.server))
+
+        rows = Dataset(headers=["id", "ip_address", "name", "server_status"])
+        rows.append([self.server.pk, self.server.ip_address, "imported.example", available.server_status])
+        StaticServerResource().import_data(rows, raise_errors=True)
+        self.server.refresh_from_db()
+        self.assertEqual(self.server.name, "imported.example")
+        self.assertEqual(self.server.server_status, unavailable)
+
     def test_valid_data(self):
         server = self.server_dict.copy()
         server["ip_address"] = "1.1.1.1"
@@ -663,7 +763,7 @@ class ServerCheckoutFormTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.unavailable_status = ServerStatusFactory(server_status="Unavailable")
-        cls.server = StaticServerFactory()
+        cls.server = StaticServerFactory(server_status=ServerStatusFactory(server_status="Available"))
         cls.unavailable_server = StaticServerFactory(server_status=cls.unavailable_status)
         cls.project = ProjectFactory()
         cls.user = UserFactory(password=PASSWORD)
@@ -700,6 +800,16 @@ class ServerCheckoutFormTests(TestCase):
             user=user,
         )
 
+    def test_edit_preserves_original_server(self):
+        checkout = ServerHistoryFactory(client=self.project.client, project=self.project, server=self.server)
+        data = self.form_data(**checkout.__dict__, user=self.user).data
+        data["server"] = StaticServerFactory().pk
+        form = ServerCheckoutForm(user=self.user, data=data, instance=checkout)
+        self.assertTrue(form.is_valid(), form.errors)
+        form.save()
+        checkout.refresh_from_db()
+        self.assertEqual(checkout.server_id, self.server.pk)
+
     def test_valid_data(self):
         checkout = ServerHistoryFactory(client=self.project.client, project=self.project, server=self.server)
         form = self.form_data(**checkout.__dict__, user=self.other_user)
@@ -709,6 +819,49 @@ class ServerCheckoutFormTests(TestCase):
         form = self.form_data(**checkout.__dict__, user=self.user)
         self.assertTrue(form.is_valid())
 
+    def test_project_choices_require_project_access(self):
+        ProjectFactory(client=self.project.client)
+        checkout = ServerHistoryFactory(client=self.project.client, project=self.project, server=self.server)
+        forms = (
+            self.form_data(**checkout.__dict__, user=self.user),
+            ServerCheckoutForm(user=self.user, instance=checkout),
+        )
+        for form in forms:
+            with self.subTest(bound=form.is_bound):
+                self.assertQuerySetEqual(form.fields["project"].queryset, [self.project])
+
+    def test_edit_preserves_project_despite_submitted_reassignment(self):
+        checkout = ServerHistoryFactory(project=self.project)
+        other = ProjectFactory(client=self.project.client)
+        ProjectAssignmentFactory(project=other, operator=self.user)
+        data = self.form_data(**checkout.__dict__, user=self.user).data
+        data.update(project=other.pk, client=ClientFactory().pk)
+        form = ServerCheckoutForm(user=self.user, instance=checkout, data=data)
+        self.assertTrue(form.is_valid(), form.errors)
+        form.save()
+        checkout.refresh_from_db()
+        self.assertEqual(checkout.project_id, self.project.pk)
+        self.assertEqual(checkout.client_id, self.project.client_id)
+
+    def test_completed_project_is_allowed_only_when_editing_checkout(self):
+        self.project.complete = True
+        self.project.save(update_fields=["complete"])
+        checkout = ServerHistoryFactory(client=self.project.client, project=self.project, server=self.server)
+        form = self.form_data(**checkout.__dict__, user=self.user)
+
+        self.assertFalse(form.is_valid())
+        self.assertTrue(form.has_error("project", "invalid_choice"))
+
+        edit_form = ServerCheckoutForm(user=self.user, instance=checkout, data=form.data)
+        self.assertTrue(edit_form.is_valid(), edit_form.errors)
+
+    def test_invalid_start_date_preserves_field_error(self):
+        checkout = ServerHistoryFactory(client=self.project.client, project=self.project, server=self.server)
+        data = dict(checkout.__dict__, start_date="invalid", end_date=date.today())
+        form = self.form_data(**data, user=self.user)
+        self.assertEqual(set(form.errors), {"start_date"})
+        self.assertTrue(form.has_error("start_date", "invalid"))
+
     def test_invalid_dates(self):
         end_date = date.today()
         start_date = date.today() + timedelta(days=20)
@@ -716,14 +869,25 @@ class ServerCheckoutFormTests(TestCase):
             client=self.project.client,
             project=self.project,
             server=self.server,
-            start_date=start_date,
-            end_date=end_date,
         )
-        form = self.form_data(**checkout.__dict__, user=self.user)
+        data = dict(checkout.__dict__, start_date=start_date, end_date=end_date)
+        form = self.form_data(**data, user=self.user)
         errors = form["end_date"].errors.as_data()
 
         self.assertEqual(len(errors), 1)
         self.assertEqual(errors[0].code, "invalid")
+
+    def test_reserved_server_and_past_checkout_are_rejected(self):
+        self.server.server_status = ServerStatusFactory(server_status="Reserved")
+        self.server.save()
+        yesterday = date.today() - timedelta(days=1)
+        checkout = ServerHistoryFactory(client=self.project.client, project=self.project, server=self.server,
+                                        start_date=yesterday, end_date=yesterday)
+        form = self.form_data(**checkout.__dict__, user=self.user)
+        self.assertTrue(form.has_error("server", "unavailable"))
+        self.assertTrue(form.has_error("end_date", "invalid"))
+        edit = ServerCheckoutForm(user=self.user, data=form.data, instance=checkout)
+        self.assertTrue(edit.is_valid(), edit.errors)
 
     def test_unavailable_server(self):
         checkout = ServerHistoryFactory(

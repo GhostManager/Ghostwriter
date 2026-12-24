@@ -7,7 +7,7 @@ import Superscript from "@tiptap/extension-superscript";
 import { type Extensions } from "@tiptap/core";
 
 import PageBreak from "./pagebreak";
-import Evidence from "./evidence";
+import Evidence, { EvidenceComment } from "./evidence";
 import FormattedCodeblock from "./codeblock";
 import {
     BoldCompat,
@@ -30,7 +30,7 @@ import CaseChange from "./case_change";
 import Link from "./link";
 import Image from "./image";
 import TextAlign from "./text_align";
-import Caption from "./caption";
+import Caption, { CaptionComment } from "./caption";
 import Footnote from "./footnote";
 import { PassiveVoiceDecoration } from "./passive_voice_decoration";
 import DateTimeShortcuts from "./now_shortcut";
@@ -89,12 +89,14 @@ export function createGhostwriterExtensions(options?: {
         Subscript,
         Superscript,
         Evidence,
+        EvidenceComment,
         TableWithCaption,
         TableCaption,
         Color,
         Image,
         CaseChange,
         Caption,
+        CaptionComment,
         Footnote,
         PassiveVoiceDecoration,
         DateTimeShortcuts,

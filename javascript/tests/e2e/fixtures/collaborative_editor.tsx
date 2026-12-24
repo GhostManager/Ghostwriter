@@ -1,9 +1,10 @@
 import Collaboration from "@tiptap/extension-collaboration";
-import { EditorContent, useEditor } from "@tiptap/react";
+import { useEditor } from "@tiptap/react";
 import { createRoot } from "react-dom/client";
 import * as Y from "yjs";
-import { Toolbar } from "../../../src/frontend/collab_forms/rich_text_editor";
+import { CollaborativeEditorSurface } from "../../../src/frontend/collab_forms/rich_text_editor";
 import { createGhostwriterExtensions } from "../../../src/tiptap_gw";
+import { EvidencesContext } from "../../../src/tiptap_gw/evidence";
 
 const sharedDocument = new Y.Doc();
 const extensions = [
@@ -37,8 +38,28 @@ function CollaborativeEditor({ content }: { content?: string }) {
 
     return (
         <div className="collab-editor">
-            <Toolbar editor={editor} comments />
-            <EditorContent editor={editor} />
+            <EvidencesContext.Provider
+                value={{
+                    evidence: [
+                        {
+                            id: 42,
+                            friendlyName: "Example evidence",
+                            caption: "Example caption",
+                            document: "example.pdf",
+                        },
+                        {
+                            id: 43,
+                            friendlyName: "Example text evidence",
+                            caption: "Example transcript",
+                            document: "example.txt",
+                        },
+                    ],
+                    uploadUrl: "",
+                    poll: async () => {},
+                }}
+            >
+                <CollaborativeEditorSurface editor={editor} editable />
+            </EvidencesContext.Provider>
         </div>
     );
 }

@@ -52,6 +52,7 @@ DISALLOWED_SERVICE_HEADERS = {
 }
 
 EXPECTED_SERVICE_ACTIONS = {
+    "domainByName",
     "downloadEvidence",
     "downloadOplogRecording",
     "finding_by_tag",
@@ -792,7 +793,8 @@ class HasuraMetadataServiceRoleTests(SimpleTestCase):
             if not has_static_requirements and not overrides_requirements:
                 actions_missing_authorization.append(action["name"])
 
-        self.assertEqual(actions_missing_authorization, ["whoami"])
+        # domainByName delegates row authorization to Hasura using the caller's token.
+        self.assertCountEqual(actions_missing_authorization, ["whoami", "domainByName"])
 
     def test_service_action_metadata_matches_project_read_contract(self):
         actions_metadata = load_yaml(HASURA_METADATA_DIR / "actions.yaml")
@@ -877,6 +879,57 @@ class HasuraMetadataCollabRoleTests(SimpleTestCase):
 class HasuraMetadataUserRoleTests(SimpleTestCase):
     """Validate user-role Hasura metadata for app-level RBAC contracts."""
 
+    def test_server_checkout_requires_action_for_creation(self):
+        table = load_yaml(HASURA_TABLE_DIR / "public_shepherd_serverhistory.yaml")
+        for role in ("user", "manager"):
+            with self.subTest(role=role):
+                self.assertIsNone(get_role_permission(table, role, "insert_permissions"))
+
+    def test_manager_can_edit_checkouts_by_any_operator(self):
+        for name in ("history", "serverhistory"):
+            with self.subTest(table=name):
+                table = load_yaml(HASURA_TABLE_DIR / f"public_shepherd_{name}.yaml")
+                update = get_role_permission(table, "manager", "update_permissions")["permission"]
+                self.assertEqual(update["filter"], {})
+                self.assertNotIn("operator_id", update["columns"])
+
+    def test_checkout_updates_preserve_project_and_client(self):
+        for name in ("history", "serverhistory"):
+            table = load_yaml(HASURA_TABLE_DIR / f"public_shepherd_{name}.yaml")
+            for role in ("user", "manager"):
+                with self.subTest(table=name, role=role):
+                    update = get_role_permission(table, role, "update_permissions")["permission"]
+                    self.assertNotIn("project_id", update["columns"])
+                    self.assertNotIn("client_id", update["columns"])
+
+    def test_server_checkout_updates_preserve_server(self):
+        table = load_yaml(HASURA_TABLE_DIR / "public_shepherd_serverhistory.yaml")
+        for role in ("user", "manager"):
+            with self.subTest(role=role):
+                update = get_role_permission(table, role, "update_permissions")["permission"]
+                self.assertNotIn("server_id", update["columns"])
+
+    def test_evidence_mutations_cannot_write_or_reassign_uploads(self):
+        table = load_yaml(HASURA_TABLE_DIR / "public_reporting_evidence.yaml")
+        self.assertFalse(table.get("insert_permissions"))
+        for role in ("user", "manager"):
+            with self.subTest(role=role):
+                update = get_role_permission(table, role, "update_permissions")["permission"]
+                self.assertNotIn("document", update["columns"])
+                self.assertNotIn("report_id", update["columns"])
+
+    def test_project_contact_reassignment_requires_destination_access(self):
+        table = load_yaml(HASURA_TABLE_DIR / "public_rolodex_projectcontact.yaml")
+        insert = get_role_permission(table, "user", "insert_permissions")["permission"]
+        update = get_role_permission(table, "user", "update_permissions")["permission"]
+        self.assertIn("project_id", update["columns"])
+        self.assertCountEqual(
+            insert["check"]["project"]["_or"],
+            user_project_access_filter("project")["project"]["_or"],
+        )
+        self.assertEqual(update["check"], insert["check"])
+        self.assertEqual(update["filter"], insert["check"])
+
     def test_local_finding_note_mutations_require_ownership_and_project_access(self):
         table = load_yaml(HASURA_TABLE_DIR / "public_reporting_localfindingnote.yaml")
         update_permission = get_role_permission(table, "user", "update_permissions")[
@@ -920,15 +973,12 @@ class HasuraMetadataUserRoleTests(SimpleTestCase):
         self.assertEqual(delete_permission["filter"], expected_mutation_filter)
 
     def test_inventory_mutations_validate_user_controlled_names(self):
+        domains = load_yaml(HASURA_TABLE_DIR / "public_shepherd_domain.yaml")
+        for role in ("manager", "user"):
+            self.assertIsNone(get_role_permission(domains, role, "insert_permissions"))
+            self.assertIsNone(get_role_permission(domains, role, "update_permissions"))
+
         expected_checks = {
-            "public_shepherd_domain.yaml": {
-                "name": {
-                    "_regex": (
-                        r"^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+"
-                        r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.?$"
-                    )
-                }
-            },
             "public_shepherd_staticserver.yaml": {
                 "name": {
                     "_regex": r"^(?:[A-Za-z0-9](?:[A-Za-z0-9._-]{0,253}[A-Za-z0-9])?)?$"

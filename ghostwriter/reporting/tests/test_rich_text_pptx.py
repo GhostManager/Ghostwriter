@@ -733,8 +733,9 @@ class HtmlToPptxWithEvidenceTests(SimpleTestCase):
         evidence_id = 42
 
         with tempfile.TemporaryDirectory() as temp_dir:
-            evidence_name = "evidence.png"
+            evidence_name = "evidence/42/evidence.png"
             evidence_path = os.path.join(temp_dir, evidence_name)
+            os.makedirs(os.path.dirname(evidence_path))
             with open(evidence_path, "wb") as evidence_file:
                 evidence_file.write(self.ONE_PIXEL_PNG)
 
@@ -744,7 +745,7 @@ class HtmlToPptxWithEvidenceTests(SimpleTestCase):
                     '<div class="richtext-evidence" data-evidence-id="42"></div>',
                     slide,
                     shape,
-                    evidences={evidence_id: {"path": evidence_name}},
+                    evidences={evidence_id: {"path": evidence_name, "report_id": 42}},
                 )
 
         self.assertEqual(len(slide.shapes), initial_shape_count + 1)
@@ -813,13 +814,29 @@ class HtmlToPptxWithEvidenceTests(SimpleTestCase):
         slide = presentation.slides.add_slide(presentation.slide_layouts[1])
         shape = slide.shapes.placeholders[1]
         with tempfile.TemporaryDirectory() as temp_dir:
-            with open(os.path.join(temp_dir, "evidence.txt"), "w") as evidence_file:
+            os.makedirs(os.path.join(temp_dir, "evidence/42"))
+            with open(os.path.join(temp_dir, "evidence/42/evidence.txt"), "w") as evidence_file:
                 evidence_file.write("Command output")
             with override_settings(MEDIA_ROOT=temp_dir):
                 HtmlToPptxWithEvidence.run(
                     '<div class="richtext-evidence" data-evidence-id="42"></div>',
                     slide,
                     shape,
-                    evidences={42: {"path": "evidence.txt"}},
+                    evidences={42: {"path": "evidence/42/evidence.txt", "report_id": 42}},
                 )
         self.assertEqual(slide.shapes[-1].text, "Command output")
+
+    def test_evidence_rejects_symlink_to_file_outside_its_report_directory(self):
+        presentation = pptx.Presentation()
+        slide = presentation.slides.add_slide(presentation.slide_layouts[1])
+        with tempfile.TemporaryDirectory() as media_root, override_settings(MEDIA_ROOT=media_root):
+            unmanaged = os.path.join(media_root, "unmanaged.txt")
+            with open(unmanaged, "w", encoding="utf-8") as document:
+                document.write("Unmanaged file")
+            os.makedirs(os.path.join(media_root, "evidence/42"))
+            os.symlink(unmanaged, os.path.join(media_root, "evidence/42/alias.txt"))
+
+            with self.assertRaises(FileNotFoundError):
+                HtmlToPptxWithEvidence.make_evidence(
+                    slide, {"path": "evidence/42/alias.txt", "report_id": 42}
+                )

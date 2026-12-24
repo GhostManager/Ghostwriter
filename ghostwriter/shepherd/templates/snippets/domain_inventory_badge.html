@@ -1,0 +1,13 @@
+<span class="domain-inventory-badges">
+  {% if domain.domain_status.domain_status == "Unavailable" %}
+    <span class="library-tag library-tag-slate"><i class="fas fa-pause-circle" aria-hidden="true"></i> Checked Out</span>
+  {% elif not domain.is_expired and not domain.registrar_locked %}
+    <span class="library-tag {% if domain.can_checkout %}library-tag-success{% else %}library-tag-neutral{% endif %}">{{ domain.domain_status }}</span>
+  {% endif %}
+  {% if domain.is_expired %}
+    <span class="library-tag library-tag-danger">Expired</span>
+  {% endif %}
+  {% if domain.registrar_locked %}
+    <span class="library-tag library-tag-warning"><i class="fas fa-lock" aria-hidden="true"></i> Locked</span>
+  {% endif %}
+</span>

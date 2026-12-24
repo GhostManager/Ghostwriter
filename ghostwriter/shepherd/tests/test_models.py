@@ -232,7 +232,11 @@ class DomainModelTests(TestCase):
 
             domain.auto_renew = True
             domain.save()
-            self.assertEqual(False, domain.is_expired())
+            self.assertTrue(domain.is_expired())
+            self.assertFalse(domain.should_mark_expired())
+            self.assertFalse(domain.is_expiring_soon())
+            self.assertFalse(domain.may_expire_soon())
+            self.assertTrue(DomainFactory._meta.model.objects.expired().filter(pk=domain.pk).exists())
 
             domain.expiration = date.today() + timedelta(days=1)
             domain.save()
@@ -317,6 +321,8 @@ class HistoryModelTests(TestCase):
 
         try:
             self.assertEqual(False, domain.will_be_released())
+            domain.end_date = date.today() + timedelta(days=1)
+            self.assertTrue(domain.will_be_released())
 
             domain.end_date = date.today()
             domain.save()
@@ -342,6 +348,20 @@ class HistoryModelTests(TestCase):
 
         # Deleting this newer checkout should impact the domain's status
         history_2.delete()
+        domain.refresh_from_db()
+        self.assertEqual(domain.domain_status, self.available_status)
+
+    def test_deleting_latest_ended_checkout_releases_domain(self):
+        domain = DomainFactory(domain_status=self.unavailable_status)
+        ended = date.today() - timedelta(days=1)
+        older = HistoryFactory(domain=domain, start_date=ended - timedelta(days=3), end_date=ended)
+        latest = HistoryFactory(domain=domain, start_date=ended - timedelta(days=2), end_date=ended)
+
+        older.delete()
+        domain.refresh_from_db()
+        self.assertEqual(domain.domain_status, self.unavailable_status)
+
+        latest.delete()
         domain.refresh_from_db()
         self.assertEqual(domain.domain_status, self.available_status)
 
@@ -585,6 +605,8 @@ class ServerHistoryModelTests(TestCase):
 
         try:
             self.assertEqual(False, entry.will_be_released())
+            entry.end_date = date.today() + timedelta(days=1)
+            self.assertTrue(entry.will_be_released())
 
             entry.end_date = date.today()
             entry.save()

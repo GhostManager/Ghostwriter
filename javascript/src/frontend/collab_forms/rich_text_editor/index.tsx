@@ -34,13 +34,14 @@ import {
     MenuItem,
     MenuDivider,
 } from "@szhsin/react-menu";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import * as Y from "yjs";
 import Collaboration from "@tiptap/extension-collaboration";
 import CollaborationCaret from "@tiptap/extension-collaboration-caret";
 import EXTENSIONS from "../../../tiptap_gw";
+import { ObjectCommentControl } from "../../../tiptap_gw/evidence";
 import LinkButton from "./link";
-import CommentButton from "./comment";
+import CommentButton, { ObjectCommentButton } from "./comment";
 import HeadingIdButton from "./heading";
 import ColorButton from "./color";
 import { TableCaptionBookmarkButton, TableCellBackgroundColor } from "./table";
@@ -120,6 +121,7 @@ export function Toolbar(props: {
     extra?: (editor: Editor) => React.ReactNode;
     history?: boolean;
     comments?: boolean;
+    commentsPaneTarget?: HTMLElement | null;
     profile?: "compact" | "standard" | "narrative" | "full";
 }) {
     const editor = props.editor;
@@ -242,7 +244,12 @@ export function Toolbar(props: {
                     <FontAwesomeIcon icon={faCode} />
                 </FormatButton>
                 <LinkButton editor={editor} />
-                {props.comments && <CommentButton editor={editor} />}
+                {props.comments && (
+                    <CommentButton
+                        editor={editor}
+                        paneTarget={props.commentsPaneTarget}
+                    />
+                )}
                 <FormatButton
                     editor={editor}
                     chain={(c) => c.toggleSubscript()}
@@ -554,6 +561,13 @@ export function Toolbar(props: {
                     <FormatButton
                         menuItem
                         editor={editor}
+                        chain={(c) => c.changeCase("cycle")}
+                    >
+                        Cycle Text Case (Shift+F3)
+                    </FormatButton>
+                    <FormatButton
+                        menuItem
+                        editor={editor}
                         chain={(c) => c.changeCase("lower")}
                     >
                         Lowercase Text
@@ -621,13 +635,61 @@ export default function RichTextEditor(props: {
                 (props.connected ? "" : "collab-editor-disabled")
             }
         >
-            <EditorContext.Provider value={{ editor }}>
-                <Toolbar editor={editor} extra={props.toolbarExtra} comments />
-                <EditorContent
-                    editor={editor}
-                    className="collab-editor-content"
-                />
-            </EditorContext.Provider>
+            <CollaborativeEditorSurface
+                editor={editor}
+                editable={props.connected}
+                toolbarExtra={props.toolbarExtra}
+            />
         </div>
+    );
+}
+
+export function CollaborativeEditorSurface({
+    editor,
+    editable,
+    toolbarExtra,
+}: {
+    editor: Editor | null;
+    editable: boolean;
+    toolbarExtra?: (editor: Editor) => React.ReactNode;
+}) {
+    const [paneTarget, setPaneTarget] = useState<HTMLDivElement | null>(null);
+    const objectComments = useMemo(
+        () => ({ Control: ObjectCommentButton, editable }),
+        [editable]
+    );
+    useEffect(() => {
+        const workspace = paneTarget?.parentElement;
+        const toolbar = workspace?.previousElementSibling;
+        if (!workspace || !toolbar) return;
+        const measureToolbar = () => {
+            workspace.style.setProperty(
+                "--gw-editor-toolbar-height",
+                `${toolbar.getBoundingClientRect().height}px`
+            );
+        };
+        measureToolbar();
+        const observer = new ResizeObserver(measureToolbar);
+        observer.observe(toolbar);
+        return () => observer.disconnect();
+    }, [editor, paneTarget]);
+    return (
+        <EditorContext.Provider value={{ editor }}>
+            <Toolbar
+                editor={editor}
+                extra={toolbarExtra}
+                comments
+                commentsPaneTarget={paneTarget}
+            />
+            <div className="collab-editor-workspace">
+                <div className="gw-comments-pane-slot" ref={setPaneTarget} />
+                <ObjectCommentControl.Provider value={objectComments}>
+                    <EditorContent
+                        editor={editor}
+                        className="collab-editor-content"
+                    />
+                </ObjectCommentControl.Provider>
+            </div>
+        </EditorContext.Provider>
     );
 }

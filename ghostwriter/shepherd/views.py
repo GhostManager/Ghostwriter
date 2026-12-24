@@ -1,7 +1,6 @@
 """This contains all the views used by the Shepherd application."""
 
 # Standard Libraries
-import json
 import logging.config
 from datetime import date, datetime
 
@@ -9,7 +8,7 @@ from datetime import date, datetime
 from django import forms
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.core import serializers
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Case, DateField, OuterRef, Q, Subquery, When
 from django.http import HttpResponse, HttpResponseRedirect, JsonResponse
@@ -29,7 +28,6 @@ from django_q.tasks import async_task
 from ghostwriter.api.utils import (
     ForbiddenJsonResponse,
     RoleBasedAccessControlMixin,
-    get_project_list,
     verify_user_is_privileged,
 )
 from ghostwriter.commandcenter.models import (
@@ -71,6 +69,7 @@ from ghostwriter.shepherd.models import (
     TransientServer,
 )
 from ghostwriter.shepherd.resources import DomainResource, StaticServerResource
+from ghostwriter.shepherd.templatetags.shepherd_tags import category_values
 from ghostwriter.shepherd.validators import unicode_domain_name
 
 # Using __name__ resolves to ghostwriter.shepherd.views
@@ -110,38 +109,32 @@ class AjaxLoadProjects(RoleBasedAccessControlMixin, View):
                 client_id = int(client_id)
                 client = Client.objects.get(id=client_id)
                 if client.user_can_view(request.user):
-                    projects = get_project_list(request.user)
                     projects = (
-                        projects.filter(Q(client_id=client_id) & Q(complete=False))
+                        Project.assigned_to(request.user)
+                        .filter(client_id=client_id, complete=False)
                         .order_by("codename")
                         .defer("extra_fields")
                     )
                     return render(request, "shepherd/project_dropdown_list.html", {"projects": projects})
                 return HttpResponse(status=403)
+            except Client.DoesNotExist:
+                return render(request, "shepherd/project_dropdown_list.html", {"client_deleted": True})
             except ValueError:
                 logger.error("Received bad primary key value for client: %s", client_id)
         return HttpResponse(status=400)
 
 
 class AjaxLoadProject(RoleBasedAccessControlMixin, View):
-    """
-    Retrieve individual :model:`rolodex.Project` and return it as JSON.
-
-    **Context**
-
-    ``project``
-        Individual :model:`rolodex.Project`
-    """
+    """Return the project dates used to prefill a checkout form."""
 
     def get(self, request, *args, **kwargs):
         project_id = request.GET.get("project", None)
         if project_id:
             try:
                 project_id = int(project_id)
-                project = Project.objects.get(id=project_id)
-                if project.user_can_view(request.user):
-                    data = serializers.serialize("json", [project])
-                    return JsonResponse(json.loads(data), safe=False)
+                project = Project.objects.only("start_date", "end_date", "complete").get(id=project_id)
+                if not project.complete and Project.assigned_to(request.user).contains(project):
+                    return JsonResponse({"start_date": project.start_date, "end_date": project.end_date})
                 return ForbiddenJsonResponse()
             except (Project.DoesNotExist, ValueError):
                 logger.error("Received bad primary key value for project: %s", project_id)
@@ -232,7 +225,7 @@ class DomainRelease(RoleBasedAccessControlMixin, SingleObjectMixin, View):
 
     def test_func(self):
         obj = self.get_object()
-        return self.request.user == obj.operator and obj.project.user_can_edit(self.request.user)
+        return obj.project_id is not None and self.request.user == obj.operator and obj.project.user_can_edit(self.request.user)
 
     def handle_no_permission(self):
         return ForbiddenJsonResponse(
@@ -241,13 +234,25 @@ class DomainRelease(RoleBasedAccessControlMixin, SingleObjectMixin, View):
 
     def post(self, *args, **kwargs):
         obj = self.get_object()
-        # Reset domain status to ``Available`` and commit the change
-        domain_instance = Domain.objects.get(pk=obj.domain.id)
-        domain_instance.domain_status = DomainStatus.objects.get(domain_status="Available")
-        domain_instance.save()
-        # Set the release date to now so historical record is accurate
-        obj.end_date = date.today()
-        obj.save()
+        with transaction.atomic():
+            domain_instance = Domain.objects.select_for_update().get(pk=obj.domain_id)
+            current = domain_instance.latest_checkout(for_update=True)
+            if domain_instance.domain_status.domain_status != "Unavailable" or current != obj:
+                return JsonResponse(
+                    {"result": "error", "message": "This is no longer the current checkout."}, status=409
+                )
+            if not current.has_started():
+                return JsonResponse(
+                    {"result": "error", "message": "Delete this checkout to cancel it before it starts."}, status=409
+                )
+            domain_instance.domain_status = DomainStatus.objects.get(domain_status="Available")
+            try:
+                domain_instance.save(update_fields=["domain_status"])
+            except ValidationError as error:
+                return JsonResponse({"result": "error", "message": " ".join(error.messages)}, status=422)
+            if current.end_date > date.today():
+                current.end_date = date.today()
+                current.save(update_fields=["end_date"])
         data = {"result": "success", "message": "Domain successfully released."}
         logger.info(
             "Released %s %s by request of %s",
@@ -282,22 +287,29 @@ class ServerRelease(RoleBasedAccessControlMixin, SingleObjectMixin, View):
 
     def test_func(self):
         obj = self.get_object()
-        return self.request.user == obj.operator and obj.project.user_can_edit(self.request.user)
+        return obj.project_id is not None and self.request.user == obj.operator and obj.project.user_can_edit(self.request.user)
 
     def handle_no_permission(self):
         return ForbiddenJsonResponse(
             data={"result": "error", "message": "You do not have permission to release this server."}
         )
 
+    @transaction.atomic
     def post(self, *args, **kwargs):
         obj = self.get_object()
-        # Reset server status to ``Available`` and commit the change
-        server_instance = StaticServer.objects.get(pk=obj.server.id)
-        server_instance.server_status = ServerStatus.objects.get(server_status="Available")
-        server_instance.save()
-        # Set the release date to now so historical record is accurate
-        obj.end_date = date.today()
-        obj.save()
+        server = StaticServer.objects.select_for_update().get(pk=obj.server_id)
+        current = server.latest_checkout(for_update=True)
+        if getattr(server.server_status, "server_status", None) != "Unavailable" or current != obj:
+            return JsonResponse({"result": "error", "message": "This is no longer the current checkout."}, status=409)
+        if not current.has_started():
+            return JsonResponse(
+                {"result": "error", "message": "Delete this checkout to cancel it before it starts."}, status=409
+            )
+        server.server_status = ServerStatus.objects.get(server_status="Available")
+        server.save(update_fields=["server_status"])
+        if current.end_date > date.today():
+            current.end_date = date.today()
+            current.save(update_fields=["end_date"])
         data = {"result": "success", "message": "Server successfully released."}
         logger.info(
             "Released %s %s by request of %s",
@@ -581,26 +593,22 @@ def user_assets(request):
 
     :template:`checkouts_for_user.html`
     """
-    # Fetch the domain history for the current user
-    domains = []
-    unavailable_domains = Domain.objects.select_related("domain_status").filter(
-        domain_status__domain_status="Unavailable"
-    )
-    for domain in unavailable_domains:
-        domain_history = History.objects.filter(domain=domain).order_by("end_date").last()
-        if domain_history:
-            if domain_history.operator == request.user:
-                domains.append(domain_history)
-    # Fetch the server history for the current user
-    servers = []
-    unavailable_servers = StaticServer.objects.select_related("server_status").filter(
-        server_status__server_status="Unavailable"
-    )
-    for server in unavailable_servers:
-        server_history = ServerHistory.objects.filter(server=server).order_by("end_date").last()
-        if server_history:
-            if server_history.operator == request.user:
-                servers.append(server_history)
+    projects = Project.for_user(request.user)
+    # Select the latest checkout before filtering by operator and current project access.
+    latest_domain = History.objects.filter(domain_id=OuterRef("domain_id")).order_by("-pk")
+    domains = History.objects.filter(
+        pk=Subquery(latest_domain.values("pk")[:1]),
+        domain__domain_status__domain_status="Unavailable",
+        operator=request.user,
+        project__in=projects,
+    ).select_related("domain__health_status", "project", "client", "activity_type")
+    latest_server = ServerHistory.objects.filter(server_id=OuterRef("server_id")).order_by("-pk")
+    servers = ServerHistory.objects.filter(
+        pk=Subquery(latest_server.values("pk")[:1]),
+        server__server_status__server_status="Unavailable",
+        operator=request.user,
+        project__in=projects,
+    ).select_related("server", "project", "client", "activity_type", "server_role")
     # Pass the context on to the custom HTML
     context = {"domains": domains, "servers": servers}
     return render(request, "shepherd/checkouts_for_user.html", context)
@@ -675,15 +683,8 @@ def update(request):
         cat_last_update_completed = ""
         cat_last_update_time = ""
         cat_last_result = ""
-        try:
-            expired_status = DomainStatus.objects.get(domain_status="Expired")
-        except DomainStatus.DoesNotExist:
-            expired_status = None
-        total_domains = Domain.objects.all().exclude(domain_status=expired_status).count()
-        try:
-            update_time = round(total_domains * sleep_time / 60, 2)
-        except ZeroDivisionError:
-            update_time = total_domains
+        total_domains = Domain.objects.due_for_virustotal().count()
+        update_time = round(total_domains * sleep_time / 60, 2) if total_domains > 1 else 0
         try:
             # Get the latest completed task from `Domain Updates`
             queryset = Task.objects.filter(group="Domain Updates").order_by("-stopped")[0]
@@ -870,16 +871,7 @@ class DomainListView(RoleBasedAccessControlMixin, ListView):
         # Build autocomplete list
         for domain in domains:
             self.autocomplete.append(unicode_domain_name(domain.name))
-            if domain.categorization:
-                try:
-                    for _, value in domain.categorization.items():
-                        if "," in value:
-                            for item in value.split(","):
-                                self.autocomplete.append(item.strip().lower())
-                        else:
-                            self.autocomplete.append(value.lower())
-                except Exception as e:
-                    logger.error("Failed to parse categorization autocomplete entries for %s: %s", domain.name, e)
+            self.autocomplete.extend(category.lower() for category in category_values(domain.categorization))
 
         search_term = self.request.GET.get("domain", "").strip()
         if search_term:
@@ -896,6 +888,7 @@ class DomainListView(RoleBasedAccessControlMixin, ListView):
         data = request.GET.copy()
         if len(data) == 0:
             data["domain_status"] = 1
+        data.setdefault("exclude_expired", "true")
         queryset = self.get_queryset()
         domains_filter = DomainFilter(data, queryset=queryset, request=self.request)
         tags = get_tags_for_queryset(queryset)
@@ -994,7 +987,7 @@ class ServerListView(RoleBasedAccessControlMixin, ListView):
 
 class BurnDomain(RoleBasedAccessControlMixin, SingleObjectMixin, View):
     """
-    Update the ``health_status``, ``domain_status``, and ``burned_explanation`` fields
+    Update the ``health_status`` and ``burned_explanation`` fields
     for an individual :model:`shepherd.Domain`.
 
     **Context**
@@ -1022,14 +1015,19 @@ class BurnDomain(RoleBasedAccessControlMixin, SingleObjectMixin, View):
         super().setup(request, *args, **kwargs)
         self.domain = self.get_object()
 
+    @transaction.atomic
     def post(self, request, *args, **kwargs):
         form = BurnForm(request.POST)
         if form.is_valid():
-            self.domain.domain_status = DomainStatus.objects.get(domain_status="Burned")
             self.domain.health_status = HealthStatus.objects.get(health_status="Burned")
             self.domain.burned_explanation = form.cleaned_data["burned_explanation"]
-            self.domain.last_used_by = request.user
-            self.domain.save()
+            self.domain.virustotal_burned = False
+            self.domain.virustotal_recovery = form.cleaned_data["virustotal_recovery"]
+            self.domain.save(
+                update_fields=["health_status", "burned_explanation", "virustotal_burned", "virustotal_recovery"]
+            )
+            if self.domain.virustotal_recovery:
+                Domain.objects.filter(pk=self.domain.pk).update(virustotal_recovery=True)
             messages.warning(request, "Domain has been marked as burned.", extra_tags="alert-warning")
         return HttpResponseRedirect(
             "{}#health".format(reverse("shepherd:domain_detail", kwargs={"pk": self.domain.pk}))
@@ -1094,16 +1092,19 @@ class HistoryCreate(RoleBasedAccessControlMixin, CreateView):
     def get_initial(self):
         return {"domain": self.domain}
 
+    @transaction.atomic
     def form_valid(self, form):
-        obj = form.save(commit=False)
-        obj.domain = self.domain
-        obj.operator = self.request.user
-        obj.save()
+        domain = Domain.objects.select_for_update().get(pk=self.domain.pk)
+        self.domain = domain
+        if not domain.can_checkout:
+            form.add_error("domain", "This domain is unavailable for checkout.")
+            return self.form_invalid(form)
 
-        # Update the domain status and commit it
-        self.domain.last_used_by = self.request.user
-        self.domain.domain_status = DomainStatus.objects.get(domain_status="Unavailable")
-        self.domain.save()
+        form.instance.domain = domain
+        form.instance.operator = self.request.user
+        domain.last_used_by = self.request.user
+        domain.domain_status = DomainStatus.objects.get(domain_status="Unavailable")
+        domain.save(update_fields=["last_used_by", "domain_status"])
         return super().form_valid(form)
 
     def get_success_url(self):
@@ -1144,7 +1145,8 @@ class HistoryUpdate(RoleBasedAccessControlMixin, UpdateView):
     template_name = "shepherd/checkout.html"
 
     def test_func(self):
-        return self.get_object().project.user_can_edit(self.request.user)
+        checkout = self.get_object()
+        return checkout.project_id is not None and checkout.project.user_can_edit(self.request.user)
 
     def handle_no_permission(self):
         messages.error(self.request, "You do not have permission to access that.")
@@ -1166,7 +1168,7 @@ class HistoryUpdate(RoleBasedAccessControlMixin, UpdateView):
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         ctx["domain_name"] = self.object.domain.name
-        ctx["domain"] = self.get_object()
+        ctx["domain"] = self.object.domain
         ctx["cancel_link"] = "{}#history".format(
             reverse("shepherd:domain_detail", kwargs={"pk": self.object.domain.id})
         )
@@ -1200,19 +1202,22 @@ class HistoryDelete(RoleBasedAccessControlMixin, DeleteView):
     template_name = "confirm_delete.html"
 
     def test_func(self):
-        return self.get_object().project.user_can_edit(self.request.user)
+        checkout = self.get_object()
+        return checkout.project_id is not None and checkout.project.user_can_edit(self.request.user)
 
     def handle_no_permission(self):
         messages.error(self.request, "You do not have permission to access that.")
         return redirect("home:dashboard")
 
-    def get_success_url(self):
-        messages.warning(
-            self.request,
-            "Domain history successfully deleted!",
-            extra_tags="alert-warning",
-        )
-        return "{}#history".format(reverse("shepherd:domain_detail", kwargs={"pk": self.object.domain.id}))
+    def form_valid(self, form):
+        destination = reverse("shepherd:domain_detail", kwargs={"pk": self.object.domain_id}) + "#history"
+        try:
+            self.object.delete()
+        except ValidationError as error:
+            messages.error(self.request, " ".join(error.messages))
+        else:
+            messages.warning(self.request, "Domain history successfully deleted!", extra_tags="alert-warning")
+        return redirect(destination)
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
@@ -1268,6 +1273,18 @@ class DomainUpdate(RoleBasedAccessControlMixin, UpdateView):
 
     model = Domain
     form_class = DomainForm
+
+    @transaction.atomic
+    def form_valid(self, form):
+        initial_revision = form.cleaned_data["review_revision_initial"]
+        if initial_revision is not None:
+            current_revision = Domain.objects.select_for_update().values_list("virustotal_review_revision", flat=True).get(
+                pk=self.object.pk
+            )
+            if current_revision != initial_revision:
+                form.add_error(None, "VirusTotal reviewed this domain while you were editing it. Reload before saving.")
+                return self.form_invalid(form)
+        return super().form_valid(form)
 
     def get_success_url(self):
         messages.success(self.request, "Domain successfully updated", extra_tags="alert-success")
@@ -1433,6 +1450,13 @@ class ServerUpdate(RoleBasedAccessControlMixin, UpdateView):
     template_name = "shepherd/server_form.html"
     form_class = ServerForm
 
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        if self.request.method == "POST":
+            # ATOMIC_REQUESTS holds this lock through validation and saving.
+            return queryset.select_for_update(of=("self",))
+        return queryset
+
     def get_success_url(self):
         messages.success(self.request, "Server successfully updated.", extra_tags="alert-success")
         return reverse("shepherd:server_detail", kwargs={"pk": self.object.pk})
@@ -1534,17 +1558,19 @@ class ServerHistoryCreate(RoleBasedAccessControlMixin, CreateView):
     def get_initial(self):
         return {"server": self.server}
 
+    @transaction.atomic
     def form_valid(self, form):
-        obj = form.save(commit=False)
-        obj.server = self.server
-        obj.operator = self.request.user
-        obj.save()
+        server = StaticServer.objects.select_for_update().get(pk=self.server.pk)
+        unavailable = ServerStatus.objects.get(server_status="Unavailable")
+        if not server.can_checkout:
+            form.add_error("server", "This server is unavailable for checkout.")
+            return self.form_invalid(form)
 
-        # Update the server status and commit it
-        server_instance = get_object_or_404(StaticServer, pk=self.kwargs.get("pk"))
-        server_instance.last_used_by = self.request.user
-        server_instance.server_status = ServerStatus.objects.get(server_status="Unavailable")
-        server_instance.save()
+        form.instance.server = server
+        form.instance.operator = self.request.user
+        server.last_used_by = self.request.user
+        server.server_status = unavailable
+        server.save(update_fields=["last_used_by", "server_status"])
         return super().form_valid(form)
 
     def get_success_url(self):
@@ -1582,7 +1608,8 @@ class ServerHistoryUpdate(RoleBasedAccessControlMixin, UpdateView):
     template_name = "shepherd/server_checkout.html"
 
     def test_func(self):
-        return self.get_object().project.user_can_edit(self.request.user)
+        checkout = self.get_object()
+        return checkout.project_id is not None and checkout.project.user_can_edit(self.request.user)
 
     def handle_no_permission(self):
         messages.error(self.request, "You do not have permission to access that.")
@@ -1638,7 +1665,8 @@ class ServerHistoryDelete(RoleBasedAccessControlMixin, DeleteView):
     success_url = reverse_lazy("shepherd:domains")
 
     def test_func(self):
-        return self.get_object().project.user_can_edit(self.request.user)
+        checkout = self.get_object()
+        return checkout.project_id is not None and checkout.project.user_can_edit(self.request.user)
 
     def handle_no_permission(self):
         messages.error(self.request, "You do not have permission to access that.")

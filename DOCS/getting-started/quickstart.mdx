@@ -37,7 +37,8 @@ To complete installation, ensure your system meets the following requirements:
     </Note>
 
     <Info>
-    Older installations of Docker Compose use `docker-compose` as the command. If you have `docker-compose` in your PATH instead of `docker compose`, consider upgrading to the latest version.
+    Older installations of Docker Compose use `docker-compose` as the command. If you have `docker-compose` in your PATH instead of `docker compose`,
+    consider upgrading to the latest version.
     </Info>
 
     ```log Checking Docker Version
@@ -54,7 +55,8 @@ To complete installation, ensure your system meets the following requirements:
   </Step>
 
   <Step title="Download Ghostwriter CLI">
-    Download the latest release of **[Ghostwriter CLI](https://github.com/GhostManager/ghostwriter_cli/releases)** for your operating system (macOS, Linux, or Windows) and architecture (AMD64 or ARM).
+    Download the latest release of **[Ghostwriter CLI](https://github.com/GhostManager/ghostwriter_cli/releases)** for your operating system
+    (macOS, Linux, or Windows) and architecture (AMD64 or ARM).
 
     Ghostwriter CLI is a utility that makes it easy to install and manage Ghostwriter and its containers on your machine.
 
@@ -154,9 +156,11 @@ To complete installation, ensure your system meets the following requirements:
     </CodeGroup>
 
     <Check>
-      This password is only used for creating the account. You can change it in the admin panel after logging into Ghostwriter. You can also change any other part of the user profile.
+      This password is only used for creating the account. You can change it in the admin panel after logging into Ghostwriter. You can also change any
+      other part of the user profile.
 
-      Changing the password in the config DOES NOT affect the installation. It's only stored in the config to make it easy for you to retrieve the original password.
+      Changing the password in the config DOES NOT affect the installation. It's only stored in the config to make it easy for you to retrieve the original
+      password.
     </Check>
 
   </Step>
@@ -165,11 +169,13 @@ To complete installation, ensure your system meets the following requirements:
     In a browser, go to [https://localhost/](https://localhost/) and log in with the `admin` username and the randomly generated password.
 
     <Note>
-      Ghostwriter will start listening on port 443 for production use. For development environments, you can use `--mode local-dev` and Ghostwriter will start on localhost (127.0.0.1) and listen on port 8000.
+      Ghostwriter will start listening on port 443 for production use. For development environments, you can use `--mode local-dev` and Ghostwriter will
+      start on localhost (127.0.0.1) and listen on port 8000.
 
       `./ghostwriter-cli install --mode local-dev`
 
-      A development environment is best if you want to change Ghostwriter's codebase or test functionality. Debug logging is enabled, which makes it easier to troubleshoot. The `dev` installation does not use TLS, so it skips creating certificates.
+      A development environment is best if you want to change Ghostwriter's codebase or test functionality. Debug logging is enabled, which makes it easier
+      to troubleshoot. The `dev` installation does not use TLS, so it skips creating certificates.
     </Note>
   </Step>
 
@@ -191,7 +197,8 @@ The `install` command will take care of everything necessary to create a product
 * Creates a default *admin* user with a randomly generated password
 
 <Info>
-  Ghostwriter will create self-signed TLS/SSL certificates. If you'd like to use your signed certificates, do that now to make things easier. If you don't have them ready, you can install them later.
+  Ghostwriter will create self-signed TLS/SSL certificates. If you'd like to use your signed certificates, do that now to make things easier.
+  If you don't have them ready, you can install them later.
 </Info>
 
 ### Customizing Your Installation
@@ -233,7 +240,9 @@ Your certificate will likely have a new hostname, so continue to the next sectio
 
 #### Customizing the Domain Name or IP Address
 
-Ghostwriter explicitly checks the hostname against a list of allowed hosts to avoid potential exposure to [HTTP Host header attacks](https://portswigger.net/web-security/host-header). To access Ghostwriter with your custom domain name or server IP address, you must tell the server to allow new IP addresses or hostnames.
+Ghostwriter explicitly checks the hostname against a list of allowed hosts to avoid potential exposure to
+[HTTP Host header attacks](https://portswigger.net/web-security/host-header). To access Ghostwriter with your custom domain name or server IP address,
+you must tell the server to allow new IP addresses or hostnames.
 
 To allow a new IP address or hostname, run this command:
 
@@ -254,7 +263,8 @@ Anything like `*.myserver.local` or `192.168.10.*` will not work to allow a host
 
 #### Configuring Access Through a Web Proxy
 
-Similar to the HTTP `Host` header protections, Ghostwriter also checks the `Origin` and `Referer` headers. If you are accessing Ghostwriter through a proxy, configure Ghostwriter to trust the proxy with this command:
+Similar to the HTTP `Host` header protections, Ghostwriter also checks the `Origin` and `Referer` headers. If you are accessing Ghostwriter through a proxy,
+configure Ghostwriter to trust the proxy with this command:
 
 `./ghostwriter-cli config trustorigin <YOUR PROXY>`
 
@@ -262,15 +272,23 @@ You can use `config distrustorigin` to remove a proxy you have added to the list
 
 ### Adding More Users
 
-You may create users using the admin panel or ask users to sign-up using `/accounts/signup`. Filling out a complete profile is recommended. Ghostwriter can use full names for displaying user actions and filling in report templates.
+You may create users using the admin panel or ask users to sign-up using `/accounts/signup`. Filling out a complete profile is recommended. Ghostwriter
+can use full names for displaying user actions and filling in report templates.
 
 <Note>
 Django usernames are *case-sensitive*, so all lowercase is recommended to avoid confusion later.
 </Note>
 
+## Community package for Arch Linux
+
+For single-user, local use on Arch Linux, [`pentest-ghostwriter`](https://aur.archlinux.org/packages/pentest-ghostwriter) is available in the Arch User
+Repository (AUR). `pacmanics` maintains the package independently of Ghostwriter’s official Docker installation. See the AUR listing for package-specific
+setup and support.
+
 ## Migrating TOTP Secrets from Legacy Installations
 
-If you are upgrading from an older version of Ghostwriter that used `allauth-2fa` for two-factor authentication, you'll need to migrate your TOTP secrets to the new format:
+If you are upgrading from an older version of Ghostwriter that used `allauth-2fa` for two-factor authentication, you'll need to migrate your TOTP secrets
+to the new format:
 
 ```log Migrate TOTP Secrets
 $ ./ghostwriter-cli migrate_totp

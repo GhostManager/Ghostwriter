@@ -61,7 +61,7 @@ export async function renderEditor(
             return;
         }
         await route.fulfill({
-            contentType: "text/html",
+            contentType: "text/html; charset=utf-8",
             body: `<html data-theme="${theme}" data-bs-theme="${theme}"><body><div class="wrapper">
                 <nav id="sidebar">Navigation</nav>
                 <main id="content">
@@ -77,6 +77,12 @@ export async function renderEditor(
         });
     });
     await page.goto("http://ghostwriter.test/");
+    await page.addScriptTag({
+        path: path.join(
+            staticRoot,
+            "vendor/bootstrap/5.3.8/js/bootstrap.bundle.min.js"
+        ),
+    });
     for (const stylesheet of [
         "vendor/bootstrap/5.3.8/css/bootstrap.min.css",
         "css/base_styles.css",

@@ -1,0 +1,15 @@
+<script>
+  (() => {
+    let revision = 0;
+    $("#id_client").on("change", function () {
+      const request = ++revision;
+      const projects = $("#id_project");
+      const prompt = this.value ? "-- Select a Project --" : "-- Select a Client First --";
+      projects.empty().append($("<option>").val("").text(prompt));
+      if (!this.value) return;
+      $.get($("#checkout-form").attr("data-projects-url"), {client: this.value}, (options) => {
+        if (request === revision) projects.html(options);
+      });
+    });
+  })();
+</script>

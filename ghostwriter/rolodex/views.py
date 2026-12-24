@@ -249,18 +249,26 @@ def roll_codename(request):
 @login_required
 def ajax_update_project_objectives(request):
     """
-    Update the ``position`` and ``status`` fields of all :model:`rolodex.ProjectObjective`
-    entries attached to an individual :model:`rolodex.Project`.
+    Update the ``position`` and ``priority`` of objectives in a project.
     """
     if request.method == "POST":
         data = request.POST.get("positions")
         project_id = request.POST.get("project")
-        priority_class = request.POST.get("priority").replace("_priority", "")
-        order = json.loads(data)
-
+        priority_class = request.POST.get("priority")
+        if not priority_class:
+            return JsonResponse({"result": "error", "message": "A priority is required."}, status=400)
+        priority_class = priority_class.replace("_priority", "")
         project_instance = get_object_or_404(Project, id=project_id)
         if not project_instance.user_can_edit(request.user):
             return ForbiddenJsonResponse()
+
+        invalid_order = {"result": "error", "message": "Invalid objective order for this project."}
+        try:
+            order = json.loads(data)
+        except (TypeError, ValueError):
+            return JsonResponse(invalid_order, status=400)
+        if not isinstance(order, list) or not all(isinstance(value, str) for value in order):
+            return JsonResponse(invalid_order, status=400)
 
         logger.info(
             "Received AJAX POST to update project %s's %s objectives in this order: %s",
@@ -277,23 +285,31 @@ def ajax_update_project_objectives(request):
         data = {"result": "success"}
 
         if priority:
-            ignore = ["placeholder", "ignore"]
-            counter = 1
-            for objective_id in order:
-                if not any(name in objective_id for name in ignore):
-                    obj_instance = ProjectObjective.objects.get(id=objective_id)
-                    if obj_instance:
-                        obj_instance.priority = priority
-                        obj_instance.position = counter
-                        obj_instance.save()
-                        counter += 1
-                    else:
-                        logger.error(
-                            "Received an objective ID, %s, that did not match an existing objective",
-                            objective_id,
-                        )
-                else:
-                    logger.info("Ignored data-id value %s", objective_id)
+            # The sortable table includes subtask rows and empty-group placeholders.
+            try:
+                objective_ids = [
+                    int(value)
+                    for value in order
+                    if not (value.startswith("ignore-") or value.endswith("_placeholder"))
+                ]
+            except ValueError:
+                return JsonResponse(invalid_order, status=400)
+
+            with transaction.atomic():
+                objectives = (
+                    ProjectObjective.objects.filter(project=project_instance)
+                    .order_by("pk")
+                    .select_for_update()
+                    .in_bulk(objective_ids)
+                )
+                if any(objective_id not in objectives for objective_id in objective_ids):
+                    return JsonResponse(invalid_order, status=400)
+
+                for position, objective_id in enumerate(objective_ids, start=1):
+                    objective = objectives[objective_id]
+                    objective.priority = priority
+                    objective.position = position
+                    objective.save(update_fields=["priority", "position"])
         else:
             data = {"result": "specified priority, {}, is invalid".format(priority_class)}
     else:
@@ -1745,6 +1761,9 @@ class ProjectDetailView(RoleBasedAccessControlMixin, DetailView):
         ctx = super().get_context_data(object=object, **kwargs)
         ctx["project_extra_fields_spec"] = ExtraFieldSpec.objects.filter(target_model=Project._meta.label)
         ctx["project_status"] = get_project_status_presentation(object)
+        ctx["can_associate_domain_and_server"] = object.history_set.exists() and (
+            object.serverhistory_set.exists() or object.transientserver_set.exists()
+        )
         ctx["can_edit_project"] = object.user_can_edit(self.request.user)
         ctx["export_templates"] = ReportTemplate.objects.filter(
             Q(doc_type__doc_type__iexact="project_docx") | Q(doc_type__doc_type__iexact="pptx")

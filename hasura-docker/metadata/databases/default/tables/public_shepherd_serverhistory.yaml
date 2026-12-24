@@ -57,47 +57,6 @@ array_relationships:
         table:
           name: shepherd_domainserverconnection
           schema: public
-insert_permissions:
-  - role: manager
-    permission:
-      check: {}
-      set:
-        operator_id: x-hasura-User-Id
-      columns:
-        - activity_type_id
-        - client_id
-        - end_date
-        - description
-        - project_id
-        - server_id
-        - server_role_id
-        - start_date
-  - role: user
-    permission:
-      check:
-        project:
-          _or:
-            - assignments:
-                operator_id:
-                  _eq: X-Hasura-User-Id
-            - invites:
-                user_id:
-                  _eq: X-Hasura-User-Id
-            - client:
-                invites:
-                  user_id:
-                    _eq: X-Hasura-User-Id
-      set:
-        operator_id: x-hasura-User-Id
-      columns:
-        - activity_type_id
-        - client_id
-        - end_date
-        - description
-        - project_id
-        - server_id
-        - server_role_id
-        - start_date
 select_permissions:
   - role: manager
     permission:
@@ -142,26 +101,18 @@ update_permissions:
     permission:
       columns:
         - activity_type_id
-        - client_id
         - end_date
         - description
-        - project_id
-        - server_id
         - server_role_id
         - start_date
-      filter:
-        operator_id:
-          _eq: X-Hasura-User-Id
+      filter: {}
       check: null
   - role: user
     permission:
       columns:
         - activity_type_id
-        - client_id
         - end_date
         - description
-        - project_id
-        - server_id
         - server_role_id
         - start_date
       filter:

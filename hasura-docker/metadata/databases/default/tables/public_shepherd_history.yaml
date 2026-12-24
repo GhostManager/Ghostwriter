@@ -94,25 +94,17 @@ update_permissions:
     permission:
       columns:
         - activity_type_id
-        - client_id
-        - domain_id
         - end_date
         - description
-        - project_id
         - start_date
-      filter:
-        operator_id:
-          _eq: X-Hasura-User-Id
+      filter: {}
       check: {}
   - role: user
     permission:
       columns:
         - activity_type_id
-        - client_id
-        - domain_id
         - end_date
         - description
-        - project_id
         - start_date
       filter:
         project:

@@ -66,6 +66,7 @@ from ghostwriter.factories import (
     ProjectAssignmentFactory,
     ProjectContactFactory,
     ProjectFactory,
+    ProjectInviteFactory,
     ProjectObjectiveFactory,
     ProjectSubtaskFactory,
     ReportFactory,
@@ -1576,11 +1577,13 @@ class HasuraCheckoutTests(TestCase):
         cls.unavailable_domain = DomainFactory(domain_status=cls.domain_unavailable)
         cls.expired_domain = DomainFactory(
             expiration=timezone.now() - timedelta(days=1),
+            auto_renew=True,
+            expired=False,
             domain_status=cls.domain_available,
         )
 
         cls.server_unavailable = ServerStatusFactory(server_status="Unavailable")
-        cls.server = StaticServerFactory()
+        cls.server = StaticServerFactory(server_status=ServerStatusFactory(server_status="Available"))
         cls.unavailable_server = StaticServerFactory(
             server_status=cls.server_unavailable
         )
@@ -1664,6 +1667,25 @@ class HasuraCheckoutTests(TestCase):
         self.domain.refresh_from_db()
         self.assertEqual(self.domain.domain_status, self.domain_unavailable)
 
+    def test_graphql_checkout_domain_rolls_back_when_domain_save_fails_validation(self):
+        type(self.domain).objects.filter(pk=self.domain.pk).update(
+            creation=date.today() + timedelta(days=2),
+            expiration=date.today() + timedelta(days=1),
+        )
+        _, token = generate_user_jwt(self.user)
+        response = self.client.post(
+            self.domain_uri,
+            data=self.generate_domain_data(self.project.pk, self.domain.pk, self.activity.pk),
+            content_type="application/json",
+            HTTP_HASURA_ACTION_SECRET=ACTION_SECRET,
+            HTTP_AUTHORIZATION=f"Bearer {token}",
+        )
+
+        self.assertEqual(response.status_code, 422)
+        self.assertFalse(self.domain.history_set.exists())
+        self.domain.refresh_from_db()
+        self.assertEqual(self.domain.domain_status, self.domain_available)
+
     def test_graphql_checkout_server(self):
         _, token = generate_user_jwt(self.user)
         data = self.generate_server_data(
@@ -1688,6 +1710,25 @@ class HasuraCheckoutTests(TestCase):
         )
         self.server.refresh_from_db()
         self.assertEqual(self.server.server_status, self.server_unavailable)
+
+    def test_graphql_rejects_reserved_server_and_past_checkout(self):
+        _, token = generate_user_jwt(self.user)
+        reserved = ServerStatusFactory(server_status="Reserved")
+        for status, end, code in (
+            (reserved, date.today(), "ServerUnavailable"),
+            (self.server.server_status, date.today() - timedelta(days=1), "InvalidDates"),
+        ):
+            with self.subTest(code=code):
+                self.server.server_status = status
+                self.server.save()
+                data = self.generate_server_data(self.project.pk, self.server.pk, self.activity.pk,
+                                                 self.server_role.pk, start_date=end, end_date=end)
+                response = self.client.post(self.server_uri, data=data, content_type="application/json",
+                                            HTTP_HASURA_ACTION_SECRET=ACTION_SECRET,
+                                            HTTP_AUTHORIZATION=f"Bearer {token}")
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.json()["extensions"]["code"], code)
+                self.assertFalse(self.server.serverhistory_set.exists())
 
     def test_graphql_checkout_server_with_invalid_role(self):
         _, token = generate_user_jwt(self.user)
@@ -1770,6 +1811,30 @@ class HasuraCheckoutTests(TestCase):
         }
         self.assertJSONEqual(force_str(response.content), result)
 
+    def test_graphql_domain_checkout_cannot_end_in_the_past(self):
+        _, token = generate_user_jwt(self.user)
+        response = self.client.post(
+            self.domain_uri,
+            data=self.generate_domain_data(
+                self.project.pk,
+                self.domain.pk,
+                self.activity.pk,
+                start_date=date.today() - timedelta(days=2),
+                end_date=date.today() - timedelta(days=1),
+            ),
+            content_type="application/json",
+            HTTP_HASURA_ACTION_SECRET=ACTION_SECRET,
+            HTTP_AUTHORIZATION=f"Bearer {token}",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertJSONEqual(force_str(response.content), {
+            "message": "A new domain checkout cannot end in the past.",
+            "extensions": {"code": "InvalidDates"},
+        })
+        self.domain.refresh_from_db()
+        self.assertEqual(self.domain.domain_status, self.domain_available)
+        self.assertFalse(self.domain.history_set.exists())
+
     def test_graphql_checkout_invalid_object(self):
         _, token = generate_user_jwt(self.user)
         data = self.generate_domain_data(self.project.pk, 999, self.activity.pk)
@@ -1835,6 +1900,41 @@ class HasuraCheckoutTests(TestCase):
             },
         }
         self.assertJSONEqual(force_str(response.content), result)
+
+    def test_graphql_checkout_rejects_completed_project(self):
+        self.project.complete = True
+        self.project.save(update_fields=["complete"])
+        server_status_id = self.server.server_status_id
+        _, token = generate_user_jwt(self.user)
+        domain_data = self.generate_domain_data(self.project.pk, self.domain.pk, self.activity.pk)
+        server_data = self.generate_server_data(
+            self.project.pk, self.server.pk, self.activity.pk, self.server_role.pk
+        )
+
+        for uri, data in ((self.domain_uri, domain_data), (self.server_uri, server_data)):
+            with self.subTest(uri=uri):
+                response = self.client.post(
+                    uri,
+                    data=data,
+                    content_type="application/json",
+                    HTTP_HASURA_ACTION_SECRET=ACTION_SECRET,
+                    HTTP_AUTHORIZATION=f"Bearer {token}",
+                )
+                self.assertEqual(response.status_code, 400)
+                self.assertJSONEqual(
+                    response.content,
+                    {
+                        "message": "Cannot check out infrastructure to a completed project",
+                        "extensions": {"code": "ProjectComplete"},
+                    },
+                )
+
+        self.domain.refresh_from_db()
+        self.server.refresh_from_db()
+        self.assertEqual(self.domain.domain_status, self.domain_available)
+        self.assertEqual(self.server.server_status_id, server_status_id)
+        self.assertFalse(self.domain.history_set.exists())
+        self.assertFalse(self.server.serverhistory_set.exists())
 
     def test_graphql_checkout_unavailable_domain(self):
         _, token = generate_user_jwt(self.user)
@@ -1911,6 +2011,32 @@ class HasuraCheckoutTests(TestCase):
         }
         self.assertJSONEqual(force_str(response.content), result)
 
+    def test_graphql_checkout_registrar_locked_domain(self):
+        self.domain.registrar_locked = True
+        self.domain.save(update_fields=["registrar_locked"])
+        _, token = generate_user_jwt(self.user)
+        data = self.generate_domain_data(
+            self.project.pk, self.domain.pk, self.activity.pk
+        )
+        response = self.client.post(
+            self.domain_uri,
+            data=data,
+            content_type="application/json",
+            **{
+                "HTTP_HASURA_ACTION_SECRET": f"{ACTION_SECRET}",
+                "HTTP_AUTHORIZATION": f"Bearer {token}",
+            },
+        )
+        self.assertEqual(response.status_code, 400)
+
+        result = {
+            "message": "Domain is locked by its registrar",
+            "extensions": {
+                "code": "DomainLocked",
+            },
+        }
+        self.assertJSONEqual(force_str(response.content), result)
+
     def test_graphql_checkout_without_project_access(self):
         _, token = generate_user_jwt(self.user)
         data = self.generate_domain_data(
@@ -1934,6 +2060,98 @@ class HasuraCheckoutTests(TestCase):
             },
         }
         self.assertJSONEqual(force_str(response.content), result)
+
+    def test_graphql_checkout_requires_assignment_for_invitees_and_privileged_users(self):
+        project = self.other_project
+        ClientInviteFactory(client=project.client, user=self.user)
+        ProjectInviteFactory(project=project, user=self.user)
+        manager = UserFactory(role="manager")
+        admin = UserFactory(role="admin")
+        requests = (
+            (self.domain_uri, self.generate_domain_data(project.pk, self.domain.pk, self.activity.pk)),
+            (self.server_uri, self.generate_server_data(project.pk, self.server.pk, self.activity.pk, self.server_role.pk)),
+        )
+        for user in (self.user, manager, admin):
+            _, token = generate_user_jwt(user)
+            for url, data in requests:
+                with self.subTest(role=user.role, endpoint=url):
+                    response = self.client.post(
+                        url,
+                        data,
+                        content_type="application/json",
+                        HTTP_HASURA_ACTION_SECRET=ACTION_SECRET,
+                        HTTP_AUTHORIZATION=f"Bearer {token}",
+                    )
+                    self.assertEqual(response.status_code, 401)
+                    self.assertEqual(response.json()["extensions"]["code"], "Unauthorized")
+        self.assertFalse(self.domain.history_set.exists())
+        self.assertFalse(self.server.serverhistory_set.exists())
+
+        ProjectAssignmentFactory(project=project, operator=manager)
+        _, token = generate_user_jwt(manager)
+        for url, data in requests:
+            with self.subTest(endpoint=url):
+                response = self.client.post(
+                    url,
+                    data,
+                    content_type="application/json",
+                    HTTP_HASURA_ACTION_SECRET=ACTION_SECRET,
+                    HTTP_AUTHORIZATION=f"Bearer {token}",
+                )
+                self.assertEqual(response.status_code, 200)
+
+
+class ConcurrentServerCheckoutTests(TransactionTestCase):
+    def test_web_and_graphql_cannot_reserve_the_same_server(self):
+        user = UserFactory()
+        project = ProjectFactory()
+        ProjectAssignmentFactory(operator=user, project=project)
+        available, _ = ServerStatusFactory._meta.model.objects.get_or_create(server_status="Available")
+        server = StaticServerFactory(server_status=available)
+        unavailable, _ = ServerStatusFactory._meta.model.objects.get_or_create(server_status="Unavailable")
+        role = ServerRoleFactory()
+        activity = ActivityTypeFactory()
+        today = date.today()
+        web_client = Client()
+        web_client.force_login(user)
+        _, token = generate_user_jwt(user)
+        barrier = Barrier(2, timeout=10)
+
+        def synchronize_checkout(execute, sql, params, many, context):
+            if "FOR UPDATE" in sql and '"shepherd_staticserver"' in sql:
+                barrier.wait()
+            return execute(sql, params, many, context)
+
+        def submit(web):
+            try:
+                with connection.execute_wrapper(synchronize_checkout):
+                    if web:
+                        response = web_client.post(
+                            reverse("shepherd:server_history_create", args=[server.pk]),
+                            {"client": project.client_id, "project": project.pk, "server": server.pk,
+                             "activity_type": activity.pk, "server_role": role.pk,
+                             "start_date": today, "end_date": today},
+                        )
+                    else:
+                        response = Client().post(
+                            reverse("api:graphql_checkout_server"),
+                            {"input": {"projectId": project.pk, "serverId": server.pk,
+                                       "activityTypeId": activity.pk, "serverRoleId": role.pk,
+                                       "startDate": today, "endDate": today}},
+                            content_type="application/json",
+                            HTTP_HASURA_ACTION_SECRET=ACTION_SECRET,
+                            HTTP_AUTHORIZATION=f"Bearer {token}",
+                        )
+                    return response.status_code
+            finally:
+                connection.close()
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            web_status, api_status = executor.map(submit, (True, False))
+        self.assertIn((web_status, api_status), [(302, 400), (200, 200)])
+        self.assertEqual(server.serverhistory_set.count(), 1)
+        server.refresh_from_db()
+        self.assertEqual(server.server_status, unavailable)
 
 
 class CheckoutDeleteViewTests(TestCase):
@@ -1998,6 +2216,32 @@ class CheckoutDeleteViewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.domain.refresh_from_db()
         self.assertEqual(self.domain.domain_status, self.domain_available)
+
+    def test_invalid_domain_registration_dates_return_validation_error(self):
+        type(self.domain).objects.filter(pk=self.domain.pk).update(expiration=self.domain.creation - timedelta(days=1))
+        _, token = generate_user_jwt(self.user)
+        response = self.client.post(
+            self.domain_uri,
+            data=self.generate_data(self.domain_checkout.pk),
+            content_type="application/json",
+            HTTP_HASURA_ACTION_SECRET=ACTION_SECRET,
+            HTTP_AUTHORIZATION=f"Bearer {token}",
+        )
+        self.assertEqual(response.status_code, 422)
+        self.assertIn("expiration date", response.json()["message"])
+        self.domain_checkout.refresh_from_db()
+        self.domain.refresh_from_db()
+        self.assertEqual(self.domain.domain_status, self.domain_unavailable)
+
+    def test_deleting_older_server_history_preserves_current_checkout(self):
+        for offset in (0, 1):
+            with self.subTest(days=offset):
+                server = StaticServerFactory(server_status=self.server_unavailable)
+                older = ServerHistoryFactory(server=server, end_date=date.today() + timedelta(days=offset))
+                ServerHistoryFactory(server=server, end_date=date.today())
+                older.delete()
+                server.refresh_from_db()
+                self.assertEqual(server.server_status, self.server_unavailable)
 
     def test_deleting_server_checkout(self):
         _, token = generate_user_jwt(self.user)
@@ -2995,6 +3239,171 @@ class HasuraCreateUserTests(TestCase):
         self.assertJSONEqual(force_str(response.content), result)
 
 
+class GraphqlDomainByNameTests(TestCase):
+    @patch("ghostwriter.api.views.requests.post")
+    def test_lookup_uses_canonical_name_and_caller_credential(self, post):
+        _, token = generate_user_jwt(UserFactory(role="user"))
+        post.return_value.json.return_value = {"data": {"domain": []}}
+        uri = reverse("api:graphql_domain_by_name")
+        for name in ("bücher.example", "XN--BCHER-KVA.EXAMPLE."):
+            response = self.client.post(
+                uri, {"input": {"name": name}}, content_type="application/json",
+                HTTP_HASURA_ACTION_SECRET=ACTION_SECRET, HTTP_AUTHORIZATION=f"Bearer {token}",
+            )
+            self.assertEqual(response.status_code, 200)
+            self.assertIsNone(response.json())
+            self.assertEqual(post.call_args.kwargs["headers"], {"Authorization": f"Bearer {token}"})
+            self.assertEqual(post.call_args.kwargs["json"]["variables"], {"name": "xn--bcher-kva.example"})
+
+
+class GraphqlSaveDomainTests(TestCase):
+    def test_expiration_before_purchase_is_rejected_on_create_and_partial_update(self):
+        _, token = generate_user_jwt(UserFactory(role="user"))
+        existing = DomainFactory(creation=date(2025, 1, 1), expiration=date(2026, 1, 1))
+        create_fields = {
+            "name": "invalid-dates.example",
+            "creation": "2025-01-01",
+            "expiration": "2024-12-31",
+            "domainStatusId": existing.domain_status_id,
+            "healthStatusId": existing.health_status_id,
+            "whoisStatusId": existing.whois_status_id,
+        }
+        for domain_id, fields in (
+            (None, create_fields),
+            (existing.pk, {"creation": "2026-01-02"}),
+            (existing.pk, {"expiration": "2024-12-31"}),
+        ):
+            with self.subTest(fields=fields):
+                response = self.client.post(
+                    reverse("api:graphql_save_domain"),
+                    {"input": {"domain": fields, "domainId": domain_id}},
+                    content_type="application/json",
+                    HTTP_HASURA_ACTION_SECRET=ACTION_SECRET,
+                    HTTP_AUTHORIZATION=f"Bearer {token}",
+                )
+                self.assertEqual(response.status_code, 400, response.content)
+                self.assertEqual(response.json()["message"], "The provided expiration date comes before the purchase date.")
+        self.assertFalse(type(existing).objects.filter(name=create_fields["name"]).exists())
+        existing.refresh_from_db()
+        self.assertEqual((existing.creation, existing.expiration), (date(2025, 1, 1), date(2026, 1, 1)))
+
+    def test_update_registrar_lock(self):
+        domain = DomainFactory()
+        for role, locked in (("user", True), ("manager", False)):
+            with self.subTest(role=role):
+                _, token = generate_user_jwt(UserFactory(role=role))
+                response = self.client.post(
+                    reverse("api:graphql_save_domain"),
+                    {"input": {"domainId": domain.pk, "domain": {"registrarLocked": locked}}},
+                    content_type="application/json",
+                    HTTP_HASURA_ACTION_SECRET=ACTION_SECRET,
+                    HTTP_AUTHORIZATION=f"Bearer {token}",
+                )
+                self.assertEqual(response.status_code, 200, response.content)
+                domain.refresh_from_db()
+                self.assertEqual(domain.registrar_locked, locked)
+
+    def test_checkout_blocks_inventory_changes_but_allows_other_edits(self):
+        user = UserFactory(role="user")
+        _, token = generate_user_jwt(user)
+        unavailable = DomainStatusFactory(domain_status="Unavailable")
+        domain = DomainFactory(domain_status=unavailable)
+        HistoryFactory(domain=domain, operator=user)
+        uri = reverse("api:graphql_save_domain")
+
+        def save(status_id):
+            return self.client.post(
+                uri,
+                {"input": {"domain": {"domainStatusId": status_id, "description": "Edited"}, "domainId": domain.pk}},
+                content_type="application/json",
+                HTTP_HASURA_ACTION_SECRET=ACTION_SECRET,
+                HTTP_AUTHORIZATION=f"Bearer {token}",
+            )
+
+        for status in ("Available", "Reserved"):
+            with self.subTest(status=status):
+                response = save(DomainStatusFactory(domain_status=status).pk)
+                self.assertEqual(response.status_code, 400, response.content)
+                self.assertEqual(
+                    response.json()["message"],
+                    "Wait for this domain's checkout to end or release it before trying to change inventory status.",
+                )
+        domain.refresh_from_db()
+        self.assertEqual(domain.domain_status, unavailable)
+        self.assertTrue(domain.current_checkout())
+
+        response = save(str(unavailable.pk))
+        self.assertEqual(response.status_code, 200, response.content)
+        domain.refresh_from_db()
+        self.assertEqual(domain.description, "Edited")
+        self.assertEqual(domain.domain_status, unavailable)
+
+    def test_rejects_null_text_fields_on_create_and_update(self):
+        user = UserFactory(role="user")
+        _, token = generate_user_jwt(user)
+        existing = DomainFactory(name="existing.example")
+        model = type(existing)
+        uri = reverse("api:graphql_save_domain")
+        create_fields = {
+            "name": "new.example",
+            "creation": "2025-01-01",
+            "expiration": "2027-01-01",
+            "whoisStatusId": existing.whois_status_id,
+            "healthStatusId": existing.health_status_id,
+            "domainStatusId": existing.domain_status_id,
+        }
+        for domain_id in (None, existing.pk):
+            for field in ("registrar", "description", "burnedExplanation"):
+                with self.subTest(domain_id=domain_id, field=field):
+                    fields = create_fields if domain_id is None else {"name": "renamed.example"}
+                    response = self.client.post(
+                        uri,
+                        {"input": {"domain": {**fields, field: None}, "domainId": domain_id}},
+                        content_type="application/json",
+                        HTTP_HASURA_ACTION_SECRET=ACTION_SECRET,
+                        HTTP_AUTHORIZATION=f"Bearer {token}",
+                    )
+                    self.assertEqual(response.status_code, 400, response.content)
+                    self.assertEqual(response.json()["message"], f"{field} cannot be null.")
+
+        self.assertFalse(model.objects.filter(name="new.example").exists())
+        existing.refresh_from_db()
+        self.assertEqual(existing.name, "existing.example")
+
+    def test_equivalent_domain_names_share_the_canonical_key(self):
+        user = UserFactory(role="user")
+        _, token = generate_user_jwt(user)
+        existing = DomainFactory(name="placeholder.example")
+        model = type(existing)
+        uri = reverse("api:graphql_save_domain")
+        fields = {
+            "creation": "2025-01-01",
+            "expiration": "2027-01-01",
+            "whoisStatusId": existing.whois_status_id,
+            "healthStatusId": existing.health_status_id,
+            "domainStatusId": existing.domain_status_id,
+        }
+
+        def save(name, domain_id=None):
+            return self.client.post(
+                uri,
+                {"input": {"domain": {**fields, "name": name}, "domainId": domain_id}},
+                content_type="application/json",
+                HTTP_HASURA_ACTION_SECRET=ACTION_SECRET,
+                HTTP_AUTHORIZATION=f"Bearer {token}",
+            )
+
+        created = save("bücher.example")
+        self.assertEqual(created.status_code, 200, created.content)
+        self.assertEqual(created.json()["name"], "xn--bcher-kva.example")
+        pk = created.json()["id"]
+        self.assertEqual(save("XN--BCHER-KVA.EXAMPLE.").status_code, 400)
+        self.assertEqual(save("bücher.example.", existing.pk).status_code, 400)
+        self.assertEqual(save("XN--BCHER-KVA.EXAMPLE.", pk).json(), created.json())
+        self.assertEqual(model.objects.get(pk=pk).name, "xn--bcher-kva.example")
+        self.assertEqual(model.objects.get(pk=existing.pk).name, "placeholder.example")
+
+
 # Tests related to Hasura Event Triggers
 
 
@@ -3006,9 +3415,11 @@ class GraphqlDomainUpdateEventTests(TestCase):
         cls.user = UserFactory(password=PASSWORD)
         cls.uri = reverse("api:graphql_domain_update_event")
         cls.available_status = DomainStatusFactory(domain_status="Available")
-        cls.expired_status = DomainStatusFactory(domain_status="Expired")
         cls.domain = DomainFactory(
-            name="chrismaddalena.com", domain_status=cls.expired_status
+            name="chrismaddalena.com",
+            domain_status=cls.available_status,
+            expiration=date.today() - timedelta(days=1),
+            auto_renew=False,
         )
         cls.sample_data = {
             "event": {
@@ -3018,13 +3429,13 @@ class GraphqlDomainUpdateEventTests(TestCase):
                         "registrar": "Hover",
                         "description": "<p>The personal website and blog of Christopher Maddalena</p>",
                         "last_health_check": "",
-                        "auto_renew": True,
-                        "expiration": "2023-03-25",
+                        "auto_renew": False,
+                        "expiration": cls.domain.expiration.isoformat(),
                         "reset_dns": False,
                         "vt_permalink": "",
                         "burned_explanation": "",
                         "creation": "2010-03-25",
-                        "domain_status_id": cls.expired_status.id,
+                        "domain_status_id": cls.available_status.id,
                         "last_used_by_id": "",
                         "name": "Chrismaddalena.com",
                         "categorization": "",
@@ -3040,6 +3451,37 @@ class GraphqlDomainUpdateEventTests(TestCase):
 
     def setUp(self):
         self.client = Client()
+        self.sample_data = copy.deepcopy(self.sample_data)
+
+    def test_registrar_expiration_survives_auto_renew_change(self):
+        self.domain.expiration = date.today() + timedelta(days=30)
+        self.domain.expired = True
+        self.domain.save(update_fields=["expiration", "expired"])
+        event = self.sample_data["event"]["data"]
+        event["new"].update(expired=True, expiration=self.domain.expiration.isoformat())
+        event["old"] = dict(event["new"], auto_renew=True)
+        response = self.client.post(
+            self.uri, data=self.sample_data, content_type="application/json", HTTP_HASURA_ACTION_SECRET=ACTION_SECRET
+        )
+        self.assertEqual(response.status_code, 200)
+        self.domain.refresh_from_db()
+        self.assertTrue(self.domain.expired)
+
+    def test_stale_registration_event_preserves_newer_expiration_flag(self):
+        self.domain.expiration = date.today() + timedelta(days=30)
+        self.domain.expired = True
+        self.domain.save(update_fields=["expiration", "expired"])
+        event = self.sample_data["event"]["data"]
+        event["old"] = event["new"].copy()
+        event["new"]["expiration"] = self.domain.expiration.isoformat()
+
+        response = self.client.post(
+            self.uri, data=self.sample_data, content_type="application/json", HTTP_HASURA_ACTION_SECRET=ACTION_SECRET
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.domain.refresh_from_db()
+        self.assertTrue(self.domain.expired)
 
     def test_graphql_domain_update_event(self):
         response = self.client.post(
@@ -3053,15 +3495,14 @@ class GraphqlDomainUpdateEventTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.domain.refresh_from_db()
         self.assertEqual(self.domain.name, "chrismaddalena.com")
-        self.assertEqual(self.domain.domain_status, self.expired_status)
+        self.assertEqual(self.domain.domain_status, self.available_status)
         self.assertTrue(self.domain.expired)
 
-        self.domain.domain_status = self.available_status
-        self.domain.save()
-
-        self.sample_data["event"]["data"]["new"][
-            "domain_status_id"
-        ] = self.available_status.id
+        event = self.sample_data["event"]["data"]
+        event["old"] = dict(event["new"], expired=True)
+        self.domain.expiration = date.today() + timedelta(days=365)
+        self.domain.save(update_fields=["expiration"])
+        self.sample_data["event"]["data"]["new"].update(expiration=self.domain.expiration.isoformat(), expired=True)
         response = self.client.post(
             self.uri,
             content_type="application/json",
@@ -4118,6 +4559,7 @@ class GraphqlEvidenceUpdateEventTests(TestCase):
 
     def test_graphql_evidence_delete_event(self):
         self.assertTrue(os.path.exists(self.deleted_evidence.document.path))
+        Evidence.objects.filter(pk=self.deleted_evidence.pk).delete()
         response = self.client.post(
             self.uri,
             content_type="application/json",
@@ -4133,6 +4575,30 @@ class GraphqlEvidenceUpdateEventTests(TestCase):
         self.assertEqual(
             self.finding.mitigation, "<p>Here is some evidence:</p><p></p>"
         )
+
+    def test_evidence_cleanup_skips_invalid_paths_and_files_still_in_use(self):
+        other_evidence = EvidenceFactory()
+        current_name = self.deleted_evidence.document.name
+        Evidence.objects.filter(pk=self.deleted_evidence.pk).delete()
+        EvidenceFactory(report=self.finding.report, document=current_name)
+        Evidence.objects.filter(pk=other_evidence.pk).delete()
+        for name, path in (
+            (other_evidence.document.name, other_evidence.document.path),
+            (self.report_evidence.document.path, self.report_evidence.document.path),
+            (current_name, self.deleted_evidence.document.path),
+        ):
+            with self.subTest(name=name):
+                self.assertTrue(os.path.isfile(path))
+                delete_data = copy.deepcopy(self.delete_data)
+                delete_data["event"]["data"]["old"]["document"] = name
+                response = self.client.post(
+                    self.uri,
+                    content_type="application/json",
+                    data=delete_data,
+                    HTTP_HASURA_ACTION_SECRET=ACTION_SECRET,
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertTrue(os.path.isfile(path))
 
 
 # Tests related to CBVs for :model:`api:APIKey`
@@ -6639,6 +7105,21 @@ class GraphqlDownloadEvidenceViewTests(TestCase):
         _, self.user_token = generate_user_jwt(self.user)
         _, self.manager_token = generate_user_jwt(self.manager)
         _, self.other_user_token = generate_user_jwt(self.other_user)
+
+    def test_download_rejects_legacy_path_owned_by_another_report(self):
+        other_evidence = EvidenceFactory()
+        Evidence.objects.filter(pk=self.evidence.pk).update(document=other_evidence.document.name)
+
+        response = self.client.post(
+            self.uri,
+            {"input": {"evidenceId": self.evidence.id}},
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {self.user_token}",
+            HTTP_HASURA_ACTION_SECRET=ACTION_SECRET,
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.NOT_FOUND)
+        self.assertEqual(response.json()["extensions"]["code"], "EvidenceFileNotFound")
 
     def test_download_evidence_unauthorized_no_secret(self):
         """Test that request without action secret is rejected."""
