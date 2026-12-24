@@ -110,11 +110,15 @@ The API uses `checkoutDomain` and `checkoutServer` mutations to prevent overlapp
 
 Both mutations require the caller to have a direct team assignment on the selected open project, including callers with the manager role.
 
+The `user` and `manager` roles cannot use the generated `insert_serverCheckout` and `insert_serverCheckout_one` mutations. Use `checkoutServer` to create server checkouts.
+
 Likewise, there are matching `deleteDomainCheckout` and `deleteServerCheckout` mutations. As needed, these mutations set the domain or server back to the "available" status.
 
 #### Managing Evidence and Report Template Files
 
 If deleting evidence uploads or report template files via the API, you will want to use the `deleteEvidence` and `deleteTemplate` mutations. These actions delete the database records and the files stored on the server's filesystem.
+
+Use the `uploadEvidence` mutation to upload evidence. The `user` and `manager` roles cannot use the generated `insert_evidence` and `insert_evidence_one` mutations. When these roles update an evidence record, they can change only `caption`, `description`, and `friendlyName`. They cannot move evidence to another report by changing `reportId`.
 
 Use the `uploadReportTemplate` mutation when uploading a report template. The Action applies the same authorization rules as the Django interface:
 
