@@ -1,0 +1,67 @@
+import { expect, type Page } from "@playwright/test";
+import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+const fixtureSource = readFileSync(new URL("./ws_live_fixture.py", import.meta.url), "utf8");
+const root = fileURLToPath(new URL("../../../../", import.meta.url));
+
+function fixture(action: string, name: string, cookie = "") {
+    const args = [action, name, cookie].map((value) => JSON.stringify(value)).join(", ");
+    return execFileSync("docker", ["compose", "-f", "local.yml", "exec", "-T", "django",
+        "python", "manage.py", "shell", "--no-imports"], {
+        cwd: root, encoding: "utf8",
+        input: fixtureSource + "\nprint(json.dumps(fixture(" + args + ")))\n",
+    }).trim();
+}
+
+export async function verifyRevokedReconnect(page: Page, baseURL: string) {
+    const name = "ws-test-" + randomUUID();
+    const { path, socket, cookieName, cookie } = JSON.parse(fixture("setup", name));
+    try {
+        await page.context().addCookies([{ name: cookieName, value: cookie, url: baseURL }]);
+        await page.addInitScript((target) => {
+            const connections: WebSocket[] = [];
+            const closes: number[] = [];
+            const messages: string[] = [];
+            Object.assign(window, { connections, closes, messages });
+            window.WebSocket = class extends WebSocket {
+                constructor(url: string | URL, protocols?: string | string[]) {
+                    super(url, protocols);
+                    if (new URL(this.url).pathname === target) {
+                        connections.push(this);
+                        this.addEventListener("close", (e) => closes.push(e.code));
+                        this.addEventListener("message", (e) => messages.push(e.data));
+                    }
+                }
+            };
+        }, socket);
+        await page.goto(new URL(path, baseURL).href);
+        const states = () => page.evaluate<number[]>("connections.map(s => s.readyState)");
+        await expect.poll(states).toEqual([1]);
+        await page.clock.install({ time: new Date("2030-01-01T12:00:00Z") });
+        await page.clock.pauseAt(new Date("2030-01-01T12:00:01Z"));
+        const interrupt = () => page.evaluate("connections.at(-1).close(4000, 'test interruption')");
+        await interrupt();
+        await expect.poll(states).toEqual([3]);
+        await page.clock.fastForward(5000);
+        await expect.poll(states).toEqual([3, 1]);
+        fixture("publish", name);
+        await expect.poll(() => page.evaluate<string[]>("messages.slice()"))
+            .toContainEqual(expect.stringContaining(name));
+
+        await interrupt();
+        await expect.poll(() => page.evaluate("closes.slice()")).toEqual([4000, 4000]);
+        fixture("revoke", name);
+        const delivered = await page.evaluate("messages.length");
+        await page.clock.fastForward(5000);
+        await expect.poll(() => page.evaluate("closes.slice()")).toEqual([4000, 4000, 4403]);
+        await page.clock.fastForward(60_000);
+        expect(await states()).toEqual([3, 3, 3]);
+        expect(await page.evaluate("messages.length")).toBe(delivered);
+    } finally {
+        await page.close();
+        fixture("cleanup", name, cookie);
+    }
+}

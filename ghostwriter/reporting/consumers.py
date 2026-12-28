@@ -7,7 +7,7 @@ import json
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncWebsocketConsumer
 
-from ghostwriter.modules.websocket import current_socket_user
+from ghostwriter.modules.websocket import current_socket_user, deny_socket_connection
 
 # Ghostwriter Libraries
 from ghostwriter.reporting.models import Report, ReportFindingLink
@@ -52,8 +52,7 @@ class ReportConsumer(AsyncWebsocketConsumer):
         self.user = self.scope["user"]
         self.report_id = self.scope["url_route"]["kwargs"]["report_id"]
         if not await user_can_access_report_async(self.report_id, self.user):
-            await self.close(code=4403)
-            return
+            await deny_socket_connection(self)
 
         self.report_group_name = "report_%s" % self.report_id
         await self.channel_layer.group_add(self.report_group_name, self.channel_name)
@@ -90,8 +89,7 @@ class ReportFindingConsumer(AsyncWebsocketConsumer):
         self.user = self.scope["user"]
         self.finding_id = self.scope["url_route"]["kwargs"]["finding_id"]
         if not await user_can_access_report_finding_async(self.finding_id, self.user):
-            await self.close(code=4403)
-            return
+            await deny_socket_connection(self)
 
         self.finding_group_name = "finding_%s" % self.finding_id
         await self.channel_layer.group_add(self.finding_group_name, self.channel_name)

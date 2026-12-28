@@ -1,3 +1,4 @@
+import { verifyRevokedReconnect } from "./fixtures/ws_live";
 import { expect, test, type WebSocketRoute } from "@playwright/test";
 import { fileURLToPath } from "node:url";
 
@@ -29,4 +30,10 @@ test("report notifications recover from a transient close and stop on access den
     await expect(page.locator("#status")).toHaveText("Access ended");
     await page.clock.fastForward(60_000);
     expect(sockets).toHaveLength(2);
+});
+
+test("report reconnect handles assignment revocation on the local stack", async ({ page, baseURL, browserName }) => {
+    test.skip(browserName !== "chromium" || !process.env.GW_LIVE_WS, "Requires the local Compose stack");
+    test.setTimeout(90_000);
+    await verifyRevokedReconnect(page, baseURL!);
 });
