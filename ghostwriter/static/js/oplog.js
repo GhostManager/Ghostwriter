@@ -1119,6 +1119,7 @@ $(document).ready(function () {
 
     // --- WebSocket ---
     function fetch(clear_existing) {
+        if (!socketIsOpen()) return;
         const new_filter = $searchInput.val();
         const new_offset = clear_existing ? 0 : $tableBody.find('> tr').length;
         if (pendingOperation !== null && pendingOperation.filter === new_filter && pendingOperation.offset === new_offset) return;
@@ -1226,7 +1227,7 @@ $(document).ready(function () {
                 let entry = message.data;
                 let entryId = entry.id;
 
-                if ($searchInput.val() !== '') {
+                if (String($searchInput.val() || '').trim() !== '') {
                     fetch(true);
                     return;
                 }

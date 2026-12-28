@@ -22,7 +22,7 @@ from taggit.models import TaggedItem
 # Ghostwriter Libraries
 from ghostwriter.commandcenter.models import ExtraFieldSpec
 from ghostwriter.modules.custom_serializers import OplogEntrySerializer
-from ghostwriter.modules.websocket import current_socket_user, deny_socket_connection
+from ghostwriter.modules.websocket import current_socket_user, deny_socket_connection, socket_user_allowed
 from ghostwriter.oplog.models import Oplog, OplogEntry
 from ghostwriter.users.models import User
 
@@ -45,7 +45,7 @@ class TsVectorConcat(Func):
 
 def user_can_access_oplog(oplog_id, user):
     """Return whether the user can connect to an oplog's WebSocket group."""
-    if not user.is_active:
+    if not socket_user_allowed(user):
         return False
     try:
         oplog = Oplog.objects.get(pk=oplog_id)
@@ -248,7 +248,10 @@ class OplogEntryConsumer(AsyncWebsocketConsumer):
 
     async def authorized_user(self):
         user = await current_socket_user(self.scope)
-        if user and await user_can_access_oplog_async(self.scope["url_route"]["kwargs"]["pk"], user):
+        if user is None:
+            await self.close(code=1012)
+            return None
+        if await user_can_access_oplog_async(self.scope["url_route"]["kwargs"]["pk"], user):
             return user
         await self.close(code=4403)
         return None

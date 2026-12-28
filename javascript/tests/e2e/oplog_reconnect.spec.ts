@@ -54,7 +54,8 @@ test("oplog mutations require an open socket and recover after reconnect", async
         contentType: "text/html",
         body: `<div class="oplog-split-container" data-oplog-id="17" data-evidence-upload-base-url="/entry/"></div>
             <script type="application/json" id="oplog_entry_extra_fields_spec">[]</script>
-            <input id="searchInput"><button id="createNewEntryButton" onclick="createEntry(17)" disabled>Create</button>
+            <input id="searchInput" value="   "><button id="clearSearchBtn">Clear search</button>
+            <div id="oplogTableLoading">Loading</div><button id="createNewEntryButton" onclick="createEntry(17)" disabled>Create</button>
             <button id="oplogEmptyAction" disabled>Create Entry</button><div id="connectionStatus"></div>
             <div id="checkboxList" hidden></div><table><tbody id="oplogTableBody"></tbody></table><div id="oplogDetailContent"></div>
             <div id="edit-modal"></div><div id="oplog-entry-delete-modal" class="modal">
@@ -99,6 +100,9 @@ test("oplog mutations require an open socket and recover after reconnect", async
     const confirm = page.locator("#confirmOplogEntryDelete");
     const status = page.locator("#connectionStatus");
     await expect(clone).toBeEnabled();
+    sockets[0].send(JSON.stringify({ action: "create", data: { id: 44, operator_name: "Added" } }));
+    await expect(page.locator("#entry-44")).toBeVisible();
+    expect(actions).toEqual(["sync"]);
     await remove.press("Space");
     await expect(confirm).toBeEnabled();
     await sockets[0].close({ code: 1011 });
@@ -126,6 +130,11 @@ test("oplog mutations require an open socket and recover after reconnect", async
     for (const control of [create, emptyCreate, clone, remove, confirm]) {
         await expect(control).toBeDisabled();
     }
+    await page.locator("#searchInput").fill("offline");
+    await page.clock.fastForward(600);
+    await page.locator("#clearSearchBtn").click();
+    await expect(page.locator("#oplogTableLoading")).toBeHidden();
+    await expect(page.locator("#entry-41")).toBeVisible();
     // Selecting another cached entry rebuilds its action buttons after revocation.
     await page.locator("#entry-42").click();
     await expect(clone).toBeDisabled();
