@@ -1,3 +1,4 @@
+import { verifyRevokedReconnect } from "./fixtures/ws_live";
 import { expect, test, type WebSocketRoute } from "@playwright/test";
 import { fileURLToPath } from "node:url";
 
@@ -142,4 +143,11 @@ test("oplog mutations require an open socket and recover after reconnect", async
     expect(await page.locator("#notices").textContent()).toBe(notices);
     expect(await page.locator("body").getAttribute("data-closed-send")).toBeNull();
     expect(actions).toHaveLength(5);
+});
+
+
+test("oplog reconnect handles assignment revocation on the local stack", async ({ page, baseURL, browserName }) => {
+    test.skip(browserName !== "chromium" || !process.env.GW_LIVE_WS, "Requires the local Compose stack");
+    test.setTimeout(90_000);
+    await verifyRevokedReconnect(page, baseURL!, "oplog");
 });

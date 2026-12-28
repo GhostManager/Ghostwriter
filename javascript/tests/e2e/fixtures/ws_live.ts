@@ -16,9 +16,9 @@ function fixture(action: string, name: string, cookie = "") {
     }).trim();
 }
 
-export async function verifyRevokedReconnect(page: Page, baseURL: string) {
+export async function verifyRevokedReconnect(page: Page, baseURL: string, kind: "report" | "oplog") {
     const name = "ws-test-" + randomUUID();
-    const { path, socket, cookieName, cookie } = JSON.parse(fixture("setup", name));
+    const { path, socket, cookieName, cookie } = JSON.parse(fixture("setup-" + kind, name));
     try {
         await page.context().addCookies([{ name: cookieName, value: cookie, url: baseURL }]);
         await page.addInitScript((target) => {
@@ -45,9 +45,10 @@ export async function verifyRevokedReconnect(page: Page, baseURL: string) {
         const interrupt = () => page.evaluate("connections.at(-1).close(4000, 'test interruption')");
         await interrupt();
         await expect.poll(states).toEqual([3]);
+        if (kind === "oplog") fixture("create-entry", name);
         await page.clock.fastForward(5000);
         await expect.poll(states).toEqual([3, 1]);
-        fixture("publish", name);
+        if (kind === "report") fixture("publish", name);
         await expect.poll(() => page.evaluate<string[]>("messages.slice()"))
             .toContainEqual(expect.stringContaining(name));
 

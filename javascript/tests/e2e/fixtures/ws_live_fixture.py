@@ -10,27 +10,37 @@ from django.test import Client as SessionClient
 from django.urls import reverse
 
 from ghostwriter.factories import (
-    ClientFactory, ProjectAssignmentFactory, ProjectFactory, ProjectRoleFactory,
+    ClientFactory, OplogEntryFactory, OplogFactory, ProjectAssignmentFactory, ProjectFactory, ProjectRoleFactory,
     ProjectTypeFactory, ReportFactory, UserFactory,
 )
+from ghostwriter.oplog.models import Oplog
 from ghostwriter.rolodex.models import Client, Project, ProjectAssignment, ProjectRole, ProjectType
 from ghostwriter.users.models import User
 
 
 @transaction.atomic
 def fixture(action, name, cookie=None):
-    if action == "setup":
+    if action in ("setup-report", "setup-oplog"):
         user = UserFactory(username=name, email=f"{name}@example.invalid")
         client = ClientFactory(name=name)
         project = ProjectFactory(codename=name, client=client, operator=user,
                                  project_type=ProjectTypeFactory(project_type=name))
         ProjectAssignmentFactory(project=project, operator=user, role=ProjectRoleFactory(project_role=name, position=None))
-        report = ReportFactory(project=project, created_by=user, docx_template=None, pptx_template=None)
+        if action == "setup-report":
+            report = ReportFactory(project=project, created_by=user, docx_template=None, pptx_template=None)
+            path = reverse("reporting:report_detail", args=[report.pk])
+            socket = f"/ws/reports/{report.pk}/"
+        else:
+            log = OplogFactory(project=project)
+            path = reverse("oplog:oplog_entries", args=[log.pk])
+            socket = f"/ws/oplog/{log.pk}/entries"
         session = SessionClient()
         session.force_login(user)
-        return dict(path=reverse("reporting:report_detail", args=[report.pk]),
-                    socket=f"/ws/reports/{report.pk}/", cookieName=settings.SESSION_COOKIE_NAME,
+        return dict(path=path, socket=socket, cookieName=settings.SESSION_COOKIE_NAME,
                     cookie=session.session.session_key)
+    if action == "create-entry":
+        log = Oplog.objects.get(project__codename=name)
+        OplogEntryFactory(oplog_id=log, operator_name=name)
     if action == "publish":
         report = Project.objects.get(codename=name).report_set.get()
         async_to_sync(get_channel_layer().group_send)(

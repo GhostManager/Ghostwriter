@@ -22,7 +22,7 @@ from taggit.models import TaggedItem
 # Ghostwriter Libraries
 from ghostwriter.commandcenter.models import ExtraFieldSpec
 from ghostwriter.modules.custom_serializers import OplogEntrySerializer
-from ghostwriter.modules.websocket import current_socket_user
+from ghostwriter.modules.websocket import current_socket_user, deny_socket_connection
 from ghostwriter.oplog.models import Oplog, OplogEntry
 from ghostwriter.users.models import User
 
@@ -267,8 +267,7 @@ class OplogEntryConsumer(AsyncWebsocketConsumer):
                 user,
                 oplog_id,
             )
-            await self.close(code=4403)
-            return
+            await deny_socket_connection(self)
 
         await self.channel_layer.group_add(str(oplog_id), self.channel_name)
         await self.accept()
