@@ -1,15 +1,17 @@
 # Standard Libraries
 import json
 import logging
+from asgiref.testing import ApplicationCommunicator
+from unittest.mock import AsyncMock, patch
 
 # Django Imports
 from django.conf import settings
+from django.contrib.auth.models import AnonymousUser
 from django.test import AsyncClient, TransactionTestCase, override_settings
 
 # 3rd Party Libraries
-from asgiref.testing import ApplicationCommunicator
 from channels.auth import AuthMiddlewareStack
-from channels.layers import get_channel_layer
+from channels.layers import InMemoryChannelLayer, get_channel_layer
 from channels.routing import URLRouter
 
 # Ghostwriter Libraries
@@ -49,6 +51,28 @@ class UserConsumerAccessTests(TransactionTestCase):
                 self.inactive_user.get_clean_username(), self.inactive_user
             )
         )
+
+    @override_settings(CHANNEL_LAYERS={"default": {"BACKEND": "channels.layers.InMemoryChannelLayer"}})
+    async def test_denied_user_handshakes_never_join_group(self):
+        self.other_user.require_mfa = True
+        cases = (
+            (AnonymousUser(), "all"),
+            (self.user, self.other_user.get_clean_username()),
+            (self.other_user, "all"),
+        )
+        for user, channel in cases:
+            with self.subTest(user=user.pk, channel=channel), patch.object(
+                InMemoryChannelLayer, "group_add", new_callable=AsyncMock
+            ) as join:
+                socket = ApplicationCommunicator(
+                    URLRouter(websocket_urlpatterns),
+                    {"type": "websocket", "path": f"/ws/users/{channel}/", "user": user},
+                )
+                await socket.send_input({"type": "websocket.connect"})
+                self.assertEqual((await socket.receive_output())["type"], "websocket.accept")
+                self.assertEqual(await socket.receive_output(), {"type": "websocket.close", "code": 4403})
+                await socket.wait()
+                join.assert_not_awaited()
 
     @override_settings(CHANNEL_LAYERS={"default": {"BACKEND": "channels.layers.InMemoryChannelLayer"}})
     async def test_notifications_are_server_only_and_stop_after_logout(self):

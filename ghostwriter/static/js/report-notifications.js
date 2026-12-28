@@ -1,10 +1,13 @@
 function connectNotifications(url, {onMessage, onOpen, onDenied}) {
-    let retryDelay = 2000;
+    const initialDelay = 2000;
+    const maximumDelay = 30000;
+    const healthyInterval = 30000;
+    let retryDelay = initialDelay;
     function connect() {
         const socket = new WebSocket(url);
         let healthyTimer;
         socket.onopen = function () {
-            healthyTimer = setTimeout(() => { retryDelay = 2000; }, 30000);
+            healthyTimer = setTimeout(() => { retryDelay = initialDelay; }, healthyInterval);
             if (onOpen) onOpen();
         };
         socket.onmessage = onMessage;
@@ -14,8 +17,8 @@ function connectNotifications(url, {onMessage, onOpen, onDenied}) {
                 if (onDenied) onDenied();
                 return;
             }
-            setTimeout(connect, retryDelay);
-            retryDelay = Math.min(retryDelay * 2, 30000);
+            setTimeout(connect, Math.floor(retryDelay * (0.5 + Math.random() / 2)));
+            retryDelay = Math.min(retryDelay * 2, maximumDelay);
         };
     }
     connect();
