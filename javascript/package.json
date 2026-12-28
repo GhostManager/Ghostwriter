@@ -80,5 +80,10 @@
         "rollup-plugin-sourcemaps2": "^0.4.3",
         "y-protocols": "^1.0.6",
         "yjs": "^13.6.22"
+    },
+    "overrides": {
+        "graphql-config": {
+            "minimatch": "11.0.10"
+        }
     }
 }
