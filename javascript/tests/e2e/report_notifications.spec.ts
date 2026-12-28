@@ -32,8 +32,8 @@ test("report notifications recover from a transient close and stop on access den
     expect(sockets).toHaveLength(2);
 });
 
-test("report reconnect handles assignment revocation on the local stack", async ({ page, baseURL, browserName }) => {
-    test.skip(browserName !== "chromium" || !process.env.GW_LIVE_WS, "Requires the local Compose stack");
+test("report reconnect handles assignment revocation on the local stack", async ({ page, baseURL }) => {
+    test.skip(!process.env.GW_LIVE_WS, "Requires the local Compose stack");
     test.setTimeout(90_000);
     await verifyRevokedReconnect(page, baseURL!);
 });
