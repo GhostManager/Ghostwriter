@@ -46,3 +46,100 @@ test("oplog retries an interrupted sync and stops reconnecting after access deni
     await page.clock.fastForward(60_000);
     expect(sockets).toHaveLength(2);
 });
+
+test("oplog mutations require an open socket and recover after reconnect", async ({ page }) => {
+    const url = "http://oplog.test/oplog/17/entries";
+    await page.route(url, (route) => route.fulfill({
+        contentType: "text/html",
+        body: `<div class="oplog-split-container" data-oplog-id="17" data-evidence-upload-base-url="/entry/"></div>
+            <script type="application/json" id="oplog_entry_extra_fields_spec">[]</script>
+            <input id="searchInput"><button id="createNewEntryButton" onclick="createEntry(17)" disabled>Create</button>
+            <button id="oplogEmptyAction" disabled>Create Entry</button><div id="connectionStatus"></div>
+            <div id="checkboxList" hidden></div><table><tbody id="oplogTableBody"></tbody></table><div id="oplogDetailContent"></div>
+            <div id="edit-modal"></div><div id="oplog-entry-delete-modal" class="modal">
+                <div class="modal-dialog"><div class="modal-content"><button id="confirmOplogEntryDelete" disabled>Delete permanently</button></div></div>
+            </div><div id="notices"></div>`,
+    }));
+    await page.route("**/evidence/list", (route) => route.fulfill({ json: { result: "success", evidence: [] } }));
+    const sockets: WebSocketRoute[] = [];
+    const actions: string[] = [];
+    await page.routeWebSocket("ws://oplog.test/ws/oplog/17/entries", (socket) => {
+        sockets.push(socket);
+        socket.onMessage((message) => {
+            const request = JSON.parse(message.toString());
+            actions.push(request.action);
+            if (request.action === "sync") {
+                socket.send(JSON.stringify({ ...request, data: [{ id: 41, operator_name: "First" }, { id: 42, operator_name: "Second" }] }));
+            } else if (request.action === "create") {
+                socket.send(JSON.stringify({ action: "create_modal_ack", modal_request_id: request.modal_request_id, entry_id: 43 }));
+            } else {
+                expect(Number(request.oplogEntryId)).toBe(41);
+            }
+        });
+    });
+    await page.goto(url);
+    await page.clock.install();
+    await page.addScriptTag({ content: `
+        const protocol = "ws://";
+        function jsEscape(value) { return String(value ?? ""); }
+        function displayToastTop({type, string}) {
+            if (type === "success") document.querySelector("#notices").append(string + "\\n");
+        }
+    ` });
+    for (const name of ["jquery-3.6.1.min.js", "../vendor/bootstrap/5.3.8/js/bootstrap.bundle.min.js", "jquery.tablesorter.js", "oplog.js"]) {
+        await page.addScriptTag({ path: scriptPath(name) });
+    }
+
+    await page.addStyleTag({ path: scriptPath("../vendor/bootstrap/5.3.8/css/bootstrap.min.css") });
+    const create = page.locator("#createNewEntryButton");
+    const emptyCreate = page.locator("#oplogEmptyAction");
+    const clone = page.getByRole("button", { name: "Copy entry", exact: true });
+    const remove = page.getByRole("button", { name: "Delete entry", exact: true });
+    const confirm = page.locator("#confirmOplogEntryDelete");
+    const status = page.locator("#connectionStatus");
+    await expect(clone).toBeEnabled();
+    await remove.press("Space");
+    await expect(confirm).toBeEnabled();
+    await sockets[0].close({ code: 1011 });
+    await expect(status).toHaveText("Disconnected");
+    await expect(create).toBeDisabled();
+    await expect(confirm).toBeDisabled();
+    await expect(clone).toBeDisabled();
+    await expect(remove).toBeDisabled();
+
+    await page.clock.fastForward(5000);
+    await expect(status).toHaveText("Connected");
+    await expect(clone).toBeEnabled();
+    await page.addScriptTag({ content: 'window.editEntry = (id) => document.querySelector("#edit-modal").textContent = id;' });
+    await create.click();
+    await expect(page.locator("#edit-modal")).toHaveText("43");
+    await expect(create).toBeEnabled();
+    await clone.click();
+    await remove.press("Space");
+    await confirm.click();
+    await expect.poll(() => actions).toEqual(["sync", "sync", "create", "copy", "delete"]);
+
+    await remove.press("Space");
+    await sockets[1].close({ code: 4403 });
+    await expect(status).toHaveText("Access ended");
+    for (const control of [create, emptyCreate, clone, remove, confirm]) {
+        await expect(control).toBeDisabled();
+    }
+    // Selecting another cached entry rebuilds its action buttons after revocation.
+    await page.locator("#entry-42").click();
+    await expect(clone).toBeDisabled();
+    await expect(remove).toBeDisabled();
+    const notices = await page.locator("#notices").textContent();
+    await page.evaluate(`
+        WebSocket.prototype.send = () => document.body.dataset.closedSend = "attempted";
+        createEntry(17);
+        copyEntry(document.querySelector('[aria-label="Copy entry"]'));
+        requestDeleteEntry(document.querySelector('[aria-label="Delete entry"]'));
+        $('#confirmOplogEntryDelete').triggerHandler('click');
+    `);
+    await page.keyboard.press("Control+n");
+    await expect(page.locator("#oplog-entry-delete-modal")).toBeHidden();
+    expect(await page.locator("#notices").textContent()).toBe(notices);
+    expect(await page.locator("body").getAttribute("data-closed-send")).toBeNull();
+    expect(actions).toHaveLength(5);
+});
