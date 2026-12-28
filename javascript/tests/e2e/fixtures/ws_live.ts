@@ -12,7 +12,7 @@ function fixture(action: string, name: string, cookie = "") {
     return execFileSync("docker", ["compose", "-f", "local.yml", "exec", "-T", "django",
         "python", "manage.py", "shell", "--no-imports"], {
         cwd: root, encoding: "utf8",
-        input: fixtureSource + "\nprint(json.dumps(fixture(" + args + ")))\n",
+        input: fixtureSource + "\nimport json\nprint(json.dumps(fixture(" + args + ")))\n",
     }).trim();
 }
 

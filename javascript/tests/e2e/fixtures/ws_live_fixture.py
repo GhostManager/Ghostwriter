@@ -1,5 +1,4 @@
 """Local Compose fixture for the Chromium WebSocket reconnect tests."""
-import json
 from importlib import import_module
 
 from asgiref.sync import async_to_sync
@@ -57,3 +56,4 @@ def fixture(action, name, cookie=None):
         ProjectRole.objects.get(project_role=name).delete()
         ProjectType.objects.filter(project_type=name).delete()
         User.objects.filter(username=name).delete()
+    return None
