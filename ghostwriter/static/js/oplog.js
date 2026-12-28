@@ -71,6 +71,8 @@ $(document).ready(function () {
     let errorDisplayed = false;
     let retryDelay = 5000;
     let pendingOperation = null;
+    let displayedFilter = $searchInput.val();
+    let accessEnded = false;
     let selectedEntryId = null;
     let pendingDeleteEntryId = null;
     let pendingCreateModalRequestId = null;
@@ -294,6 +296,14 @@ $(document).ready(function () {
 
     // --- Placeholders ---
     function updatePlaceholder() {
+        if (accessEnded) {
+            $oplogTableLoading.hide();
+            $oplogEmptyTitle.text('Access ended');
+            $oplogEmptyDescription.text('Access to this activity log has ended.');
+            $oplogEmptyAction.hide();
+            $oplogTableNoEntries.toggle(!$tableBody.find('> tr').length);
+            return;
+        }
         if (pendingOperation) {
             $oplogTableLoading.show();
             $oplogTableNoEntries.hide();
@@ -727,7 +737,9 @@ $(document).ready(function () {
         const open = socketIsOpen();
         const createDisabled = !open || pendingCreateModalRequestId !== null;
         $createEntryButton.prop('disabled', createDisabled);
-        $oplogEmptyAction.prop('disabled', createDisabled && $oplogEmptyAction.attr('data-empty-action') !== 'clear-filter');
+        $searchInput.prop('disabled', !open);
+        $clearSearchBtn.prop('disabled', !open || !$searchInput.val());
+        $oplogEmptyAction.prop('disabled', !open || (createDisabled && $oplogEmptyAction.attr('data-empty-action') !== 'clear-filter'));
         $detailContent.find('[data-oplog-socket-action]').prop('disabled', !open);
         $confirmDeleteButton.prop('disabled', !open || pendingDeleteEntryId === null);
     }
@@ -1128,6 +1140,7 @@ $(document).ready(function () {
         allEntriesFetched = false;
 
         if (clear_existing) {
+            displayedFilter = new_filter;
             $tableBody.find('tr').remove();
             entryDataStore = {};
             if (selectedEntryId) {
@@ -1174,7 +1187,12 @@ $(document).ready(function () {
 
                 let entries = message.data;
                 if (entries.length !== 0) {
-                    entries.forEach(el => $tableBody.append(generateRow(el)));
+                    entries.forEach(entry => {
+                        // A live update may already have rendered a newer copy during sync.
+                        if (!document.getElementById(`entry-${entry.id}`)) {
+                            $tableBody.append(generateRow(entry));
+                        }
+                    });
                 } else {
                     allEntriesFetched = true;
                 }
@@ -1293,6 +1311,10 @@ $(document).ready(function () {
 
         socket.onclose = function (event) {
             clearTimeout(healthyTimer);
+            clearTimeout(filter_debounce_timeout_id);
+            filter_debounce_timeout_id = null;
+            pendingOperation = null;
+            $searchInput.val(displayedFilter);
             if (pendingDeleteEntryId !== null) {
                 pendingDeleteEntryId = null;
                 $('#oplog-entry-delete-modal').modal('hide');
@@ -1300,8 +1322,9 @@ $(document).ready(function () {
             clearPendingCreate();
             $connectionStatus.removeClass('connected').addClass('disconnected');
             if (event.code === 4403) {
+                accessEnded = true;
                 $connectionStatus.text('Access ended');
-                $oplogTableLoading.hide();
+                updatePlaceholder();
                 displayToastTop({ type: 'warning', string: 'Access to this activity log has ended.', title: 'Access ended' });
                 return;
             }

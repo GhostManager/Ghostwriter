@@ -59,6 +59,12 @@ export async function verifyRevokedReconnect(page: Page, baseURL: string, kind: 
         // The second interruption occurs before the replacement is healthy.
         await page.clock.fastForward(10000);
         await expect.poll(() => page.evaluate("closes.slice()")).toEqual([4000, 4000, 4403]);
+        if (kind === "oplog") {
+            await expect(page.locator("#oplogEmptyTitle")).toHaveText("Access ended");
+            await expect(page.locator("#oplogTableNoEntries")).toBeVisible();
+            await expect(page.locator("#oplogTableLoading")).toBeHidden();
+            await expect(page.locator("#searchInput")).toBeDisabled();
+        }
         await page.clock.fastForward(60_000);
         expect(await states()).toEqual([3, 3, 3]);
         expect(await page.evaluate("messages.length")).toBe(delivered);

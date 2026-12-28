@@ -11,7 +11,7 @@ test("oplog retries an interrupted sync and stops reconnecting after access deni
         contentType: "text/html",
         body: `<div class="oplog-split-container" data-oplog-id="17"></div>
             <script type="application/json" id="oplog_entry_extra_fields_spec">[]</script>
-            <input id="searchInput" value="needle"><div id="edit-modal"></div>
+            <input id="searchInput" value="needle"><button id="clearSearchBtn">Clear</button><button id="oplogEmptyAction"></button><div id="edit-modal"></div>
             <div id="connectionStatus"></div><div id="oplogTableLoading">Loading</div><div id="oplogEmptyTitle"></div>`,
     }));
     const requests: unknown[] = [];
@@ -56,8 +56,20 @@ test("oplog retries an interrupted sync and stops reconnecting after access deni
     await expect(status).toHaveText("Disconnected");
     await page.clock.fastForward(5000);
     await expect.poll(() => requests).toEqual([sync, sync, sync, sync]);
+    const search = page.locator("#searchInput");
+    await expect(search).toBeEnabled();
+    await page.locator("#oplogEmptyAction").click();
+    await expect(search).toHaveValue("");
+    await expect(page.locator("#oplogEmptyTitle")).toHaveText("No entries yet");
+    await search.fill("restored");
+    await search.press("Enter");
+    await expect(page.locator("#oplogEmptyTitle")).toHaveText("No matching entries");
     await sockets[3].close({ code: 4403 });
     await expect(status).toHaveText("Access ended");
+    await expect(search).toBeDisabled();
+    await expect(page.locator("#clearSearchBtn")).toBeDisabled();
+    await expect(page.locator("#oplogEmptyAction")).toBeDisabled();
+    await expect(page.locator("#oplogEmptyTitle")).toHaveText("Access ended");
     await page.clock.fastForward(60_000);
     expect(sockets).toHaveLength(4);
 });
@@ -71,7 +83,7 @@ test("oplog mutations require an open socket and recover after reconnect", async
             <input id="searchInput" value="   "><button id="clearSearchBtn">Clear search</button>
             <div id="oplogTableLoading">Loading</div><button id="createNewEntryButton" onclick="createEntry(17)" disabled>Create</button>
             <button id="oplogEmptyAction" disabled>Create Entry</button><div id="connectionStatus"></div>
-            <div id="checkboxList" hidden></div><table><tbody id="oplogTableBody"></tbody></table><div id="oplogDetailContent"></div>
+            <div id="oplogListScroll"></div><div id="checkboxList" hidden></div><table><tbody id="oplogTableBody"></tbody></table><div id="oplogDetailContent"></div>
             <div id="edit-modal"></div><div id="oplog-entry-delete-modal" class="modal">
                 <div class="modal-dialog"><div class="modal-content"><button id="confirmOplogEntryDelete" disabled>Delete permanently</button></div></div>
             </div><div id="notices"></div>`,
@@ -79,13 +91,19 @@ test("oplog mutations require an open socket and recover after reconnect", async
     await page.route("**/evidence/list", (route) => route.fulfill({ json: { result: "success", evidence: [] } }));
     const sockets: WebSocketRoute[] = [];
     const actions: string[] = [];
+    const offsets: number[] = [];
     await page.routeWebSocket("ws://oplog.test/ws/oplog/17/entries", (socket) => {
         sockets.push(socket);
         socket.onMessage((message) => {
             const request = JSON.parse(message.toString());
             actions.push(request.action);
             if (request.action === "sync") {
-                socket.send(JSON.stringify({ ...request, data: [{ id: 41, operator_name: "First" }, { id: 42, operator_name: "Second" }] }));
+                offsets.push(request.offset);
+                if (offsets.length === 1) {
+                    socket.send(JSON.stringify({ action: "create", data: { id: 41, operator_name: "Live" } }));
+                }
+                const rows = request.offset === 0 ? [{ id: 41, operator_name: "First" }, { id: 42, operator_name: "Second" }] : [];
+                socket.send(JSON.stringify({ ...request, data: rows }));
             } else if (request.action === "create") {
                 socket.send(JSON.stringify({ action: "create_modal_ack", modal_request_id: request.modal_request_id, entry_id: 43 }));
             } else {
@@ -114,13 +132,21 @@ test("oplog mutations require an open socket and recover after reconnect", async
     const confirm = page.locator("#confirmOplogEntryDelete");
     const status = page.locator("#connectionStatus");
     await expect(clone).toBeEnabled();
+    await expect(page.locator("#entry-41")).toHaveCount(1);
+    await expect(page.locator("#entry-41")).toContainText("Live");
+    await page.locator("#oplogListScroll").dispatchEvent("scroll");
+    await expect.poll(() => offsets).toEqual([0, 2]);
     sockets[0].send(JSON.stringify({ action: "create", data: { id: 44, operator_name: "Added" } }));
     await expect(page.locator("#entry-44")).toBeVisible();
-    expect(actions).toEqual(["sync"]);
+    expect(actions).toEqual(["sync", "sync"]);
     await remove.press("Space");
     await expect(confirm).toBeEnabled();
+    await page.locator("#searchInput").fill("pending edit");
     await sockets[0].close({ code: 1011 });
     await expect(status).toHaveText("Disconnected");
+    await expect(page.locator("#searchInput")).toBeDisabled();
+    await expect(page.locator("#searchInput")).toHaveValue("   ");
+    await expect(page.locator("#clearSearchBtn")).toBeDisabled();
     await expect(create).toBeDisabled();
     await expect(confirm).toBeDisabled();
     await expect(clone).toBeDisabled();
@@ -136,7 +162,7 @@ test("oplog mutations require an open socket and recover after reconnect", async
     await clone.click();
     await remove.press("Space");
     await confirm.click();
-    await expect.poll(() => actions).toEqual(["sync", "sync", "create", "copy", "delete"]);
+    await expect.poll(() => actions).toEqual(["sync", "sync", "sync", "create", "copy", "delete"]);
 
     await remove.press("Space");
     await sockets[1].close({ code: 4403 });
@@ -144,9 +170,8 @@ test("oplog mutations require an open socket and recover after reconnect", async
     for (const control of [create, emptyCreate, clone, remove, confirm]) {
         await expect(control).toBeDisabled();
     }
-    await page.locator("#searchInput").fill("offline");
-    await page.clock.fastForward(600);
-    await page.locator("#clearSearchBtn").click();
+    await expect(page.locator("#searchInput")).toBeDisabled();
+    await expect(page.locator("#clearSearchBtn")).toBeDisabled();
     await expect(page.locator("#oplogTableLoading")).toBeHidden();
     await expect(page.locator("#entry-41")).toBeVisible();
     // Selecting another cached entry rebuilds its action buttons after revocation.
@@ -165,7 +190,7 @@ test("oplog mutations require an open socket and recover after reconnect", async
     await expect(page.locator("#oplog-entry-delete-modal")).toBeHidden();
     expect(await page.locator("#notices").textContent()).toBe(notices);
     expect(await page.locator("body").getAttribute("data-closed-send")).toBeNull();
-    expect(actions).toHaveLength(5);
+    expect(actions).toHaveLength(6);
 });
 
 
