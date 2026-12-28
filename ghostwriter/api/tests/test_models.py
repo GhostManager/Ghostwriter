@@ -19,6 +19,7 @@ from ghostwriter.api.models import (
     ServiceTokenPermission,
     ServiceTokenPreset,
     UserSession,
+    _verified_secrets,
 )
 from ghostwriter.factories import (
     ClientFactory,
@@ -47,6 +48,9 @@ PASSWORD = "SuperNaturalReporting!"
 
 class ApiKeyModelTests(TestCase):
     """Collection of tests for :model:`api.APIKey`."""
+
+    def test_verification_cache_capacity(self):
+        self.assertEqual(_verified_secrets._max_entries, 2048)
 
     def test_secret_cache_requires_matching_secret_and_current_hash(self):
         for model in (APIKey, ServiceToken):
