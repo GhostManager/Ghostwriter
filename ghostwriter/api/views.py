@@ -25,6 +25,7 @@ from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone as django_timezone
 from django.utils.formats import date_format
+from django.utils.http import http_date
 from django.views.generic import View
 from django.views.generic.detail import SingleObjectMixin
 from django.views.generic.edit import FormView
@@ -828,6 +829,17 @@ class GraphqlAuthenticationWebhook(HasuraView):
             ] = f"{token_scope['delete_oplogentry_oplog_id'] or -1}"
         else:
             data["X-Hasura-User-Id"] = f"{user_id}"
+
+        if self.user_obj or self.service_principal_obj:
+            # Hasura reads Expires from the webhook JSON at connection_init.
+            # Bound the lifetime of a cached role even for non-expiring API keys.
+            expires = django_timezone.now().timestamp() + 30
+            if self.jwt_payload:
+                expires = min(expires, self.jwt_payload["exp"])
+            credential = self.api_key_obj or self.service_token_obj
+            if credential and credential.expiry_date:
+                expires = min(expires, credential.expiry_date.timestamp())
+            data["Expires"] = http_date(expires)
 
         return JsonResponse(data, status=200)
 
