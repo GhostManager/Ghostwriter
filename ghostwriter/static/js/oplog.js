@@ -1132,6 +1132,8 @@ $(document).ready(function () {
         socket = new WebSocket(endpoint);
 
         socket.onopen = function () {
+            // A request from the previous connection cannot receive a reply here.
+            pendingOperation = null;
             $connectionStatus.html('Connected');
             $connectionStatus.removeClass('disconnected').addClass('connected');
             errorDisplayed = false;
