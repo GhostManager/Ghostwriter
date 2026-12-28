@@ -68,6 +68,7 @@ $(document).ready(function () {
     let socket = null;
     let allEntriesFetched = false;
     let errorDisplayed = false;
+    let retryDelay = 5000;
     let pendingOperation = null;
     let selectedEntryId = null;
     let pendingDeleteEntryId = null;
@@ -1132,6 +1133,7 @@ $(document).ready(function () {
         socket = new WebSocket(endpoint);
 
         socket.onopen = function () {
+            retryDelay = 5000;
             // A request from the previous connection cannot receive a reply here.
             pendingOperation = null;
             $connectionStatus.html('Connected');
@@ -1263,21 +1265,20 @@ $(document).ready(function () {
             }
         };
 
-        socket.onerror = function (e) {
-            $connectionStatus.html('Disconnected');
-            $connectionStatus.removeClass('connected').addClass('disconnected');
-            console.error('[!] error: ', e);
-            socket.close();
-            if (!errorDisplayed) {
-                displayToastTop({ type: 'error', string: 'Websocket has been disconnected.', title: 'Websocket Disconnected' });
-                errorDisplayed = true;
-            }
+        socket.onerror = function (event) {
+            console.error('Activity log WebSocket error', event);
         };
 
-        socket.onclose = function () {
+        socket.onclose = function (event) {
             clearPendingCreate();
-            $connectionStatus.html('Disconnected');
             $connectionStatus.removeClass('connected').addClass('disconnected');
+            if (event.code === 4403) {
+                $connectionStatus.text('Access ended');
+                $oplogTableLoading.hide();
+                displayToastTop({ type: 'warning', string: 'Access to this activity log has ended.', title: 'Access ended' });
+                return;
+            }
+            $connectionStatus.text('Disconnected');
             if (!errorDisplayed) {
                 displayToastTop({ type: 'error', string: 'Websocket has been disconnected.', title: 'Websocket Disconnected' });
                 errorDisplayed = true;
@@ -1285,7 +1286,8 @@ $(document).ready(function () {
             setTimeout(function () {
                 console.log('Retrying connection');
                 connect();
-            }, 5000);
+            }, retryDelay);
+            retryDelay = Math.min(retryDelay * 2, 30000);
         };
     }
 
