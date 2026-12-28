@@ -154,6 +154,51 @@ class OplogConsumerAccessTests(TransactionTestCase):
         consumer.send.assert_not_awaited()
 
 
+    def test_disabled_assigned_user_loses_reads_and_writes(self):
+        entry = OplogEntryFactory(oplog_id=self.oplog)
+        consumer = self.authenticated_consumer()
+        consumer.close = AsyncMock()
+        type(self.user).objects.filter(pk=self.user.pk).update(is_active=False)
+        async_to_sync(consumer.receive)(json.dumps({"action": "delete", "oplogEntryId": entry.pk}))
+        async_to_sync(consumer.send_oplog_entry)({"text": "private"})
+        self.assertTrue(OplogEntry.objects.filter(pk=entry.pk).exists())
+        consumer.send.assert_not_awaited()
+        consumer.close.assert_awaited_once_with(code=1012)
+
+    def test_cross_project_entry_and_revoked_manager_socket(self):
+        other_entry = OplogEntryFactory()
+        self.user.role = "manager"
+        self.user.save()
+        consumer = self.authenticated_consumer()
+        consumer.close = AsyncMock()
+        for action in ("delete", "copy", "fetch_entry"):
+            async_to_sync(consumer.receive)(json.dumps({"action": action, "oplogEntryId": other_entry.pk}))
+        self.assertEqual(OplogEntry.objects.filter(oplog_id=other_entry.oplog_id).count(), 1)
+        self.assertTrue(OplogEntry.objects.filter(pk=other_entry.pk).exists())
+        consumer.send.assert_not_awaited()
+        local_entry = OplogEntryFactory(oplog_id=self.oplog)
+        for action in ("create", "sync"):
+            with self.subTest(action=action):
+                consumer = self.authenticated_consumer()
+                consumer.close = AsyncMock()
+                async_to_sync(consumer.receive)(json.dumps({"action": action, "oplog_id": other_entry.oplog_id_id}))
+                async_to_sync(consumer.receive)(json.dumps({"action": "delete", "oplogEntryId": local_entry.pk}))
+                async_to_sync(consumer.send_oplog_entry)({"text": "queued"})
+                consumer.close.assert_awaited_once_with(code=4403)
+                consumer.send.assert_not_awaited()
+                self.assertTrue(OplogEntry.objects.filter(pk=local_entry.pk).exists())
+                self.assertEqual(OplogEntry.objects.filter(oplog_id=other_entry.oplog_id).count(), 1)
+        consumer = self.authenticated_consumer()
+        consumer.close = AsyncMock()
+        ProjectAssignment.objects.filter(project=self.oplog.project, operator=self.user).delete()
+        type(self.user).objects.filter(pk=self.user.pk).update(role="user")
+        async_to_sync(consumer.receive)(json.dumps({"action": "delete", "oplogEntryId": other_entry.pk}))
+        async_to_sync(consumer.send_oplog_entry)({"text": "revoked"})
+        consumer.close.assert_awaited_once_with(code=4403)
+        consumer.send.assert_not_awaited()
+        self.assertTrue(OplogEntry.objects.filter(pk=other_entry.pk).exists())
+
+
 class OplogConsumerCreateTests(TransactionTestCase):
     """Tests for creating entries from the asynchronous consumer."""
 
@@ -195,51 +240,3 @@ class OplogConsumerCreateTests(TransactionTestCase):
         copied_entry = OplogEntry.objects.filter(oplog_id=self.oplog).exclude(id=entry.id).get()
         self.assertEqual(copied_entry.start_date, expected_now)
         self.assertEqual(copied_entry.end_date, expected_now)
-
-    def test_disabled_assigned_user_loses_reads_and_writes(self):
-        entry = OplogEntryFactory(oplog_id=self.oplog)
-        self.client.force_login(self.user)
-        consumer = OplogEntryConsumer()
-        consumer.scope = {
-            "user": self.user,
-            "session": self.client.session,
-            "url_route": {"kwargs": {"pk": self.oplog.pk}},
-        }
-        consumer.close = AsyncMock()
-        consumer.send = AsyncMock()
-        type(self.user).objects.filter(pk=self.user.pk).update(is_active=False)
-        async_to_sync(consumer.receive)(json.dumps({"action": "delete", "oplogEntryId": entry.pk}))
-        async_to_sync(consumer.send_oplog_entry)({"text": "private"})
-        self.assertTrue(OplogEntry.objects.filter(pk=entry.pk).exists())
-        consumer.send.assert_not_awaited()
-        self.assertEqual(consumer.close.await_count, 2)
-
-    def test_cross_project_entry_and_revoked_manager_socket(self):
-        other_entry = OplogEntryFactory()
-        self.user.role = "manager"
-        self.user.save()
-        self.client.force_login(self.user)
-        consumer = OplogEntryConsumer()
-        consumer.scope = {
-            "user": self.user, "session": self.client.session,
-            "url_route": {"kwargs": {"pk": self.oplog.pk}},
-        }
-        consumer.close = AsyncMock()
-        consumer.send = AsyncMock()
-        for action in ("delete", "copy", "fetch_entry"):
-            async_to_sync(consumer.receive)(json.dumps({"action": action, "oplogEntryId": other_entry.pk}))
-        self.assertEqual(OplogEntry.objects.filter(oplog_id=other_entry.oplog_id).count(), 1)
-        self.assertTrue(OplogEntry.objects.filter(pk=other_entry.pk).exists())
-        consumer.send.assert_not_awaited()
-        for action in ("create", "sync"):
-            async_to_sync(consumer.receive)(json.dumps({"action": action, "oplog_id": other_entry.oplog_id_id}))
-        self.assertEqual(OplogEntry.objects.filter(oplog_id=other_entry.oplog_id).count(), 1)
-        consumer.send.assert_not_awaited()
-        consumer.close.reset_mock()
-        ProjectAssignment.objects.filter(project=self.oplog.project, operator=self.user).delete()
-        type(self.user).objects.filter(pk=self.user.pk).update(role="user")
-        async_to_sync(consumer.receive)(json.dumps({"action": "delete", "oplogEntryId": other_entry.pk}))
-        async_to_sync(consumer.send_oplog_entry)({"text": "revoked"})
-        self.assertEqual(consumer.close.await_count, 2)
-        consumer.send.assert_not_awaited()
-        self.assertTrue(OplogEntry.objects.filter(pk=other_entry.pk).exists())

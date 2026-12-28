@@ -246,14 +246,22 @@ class OplogEntryConsumer(AsyncWebsocketConsumer):
             return None
         return OplogEntrySerializer(entry).data
 
+    closing = False
+
+    async def close_for_denial(self, code):
+        self.closing = True
+        await self.close(code=code)
+
     async def authorized_user(self):
+        if self.closing:
+            return None
         user = await current_socket_user(self.scope)
         if user is None:
-            await self.close(code=1012)
+            await self.close_for_denial(1012)
             return None
         if await user_can_access_oplog_async(self.scope["url_route"]["kwargs"]["pk"], user):
             return user
-        await self.close(code=4403)
+        await self.close_for_denial(4403)
         return None
 
     async def send_oplog_entry(self, event):
@@ -286,7 +294,7 @@ class OplogEntryConsumer(AsyncWebsocketConsumer):
         oplog_id = self.scope["url_route"]["kwargs"]["pk"]
         json_data = json.loads(text_data)
         if json_data["action"] in ("create", "sync") and str(json_data.get("oplog_id")) != str(oplog_id):
-            await self.close(code=4403)
+            await self.close_for_denial(4403)
             return
 
         if json_data["action"] == "delete":
