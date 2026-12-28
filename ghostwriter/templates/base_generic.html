@@ -48,6 +48,7 @@
   {% include "snippets/editor_shortcuts_config.html" %}
 
   <!-- Ghostwriter JS & CSS -->
+  <script src="{% static 'js/report-notifications.js' %}"></script>
   <script src="{% static 'js/project.js' %}?v={{ VERSION }}-rich-text-tables"></script>
   <script src="{% static 'js/active-report.js' %}?v={{ VERSION }}-working-report-picker"></script>
   <script src="{% static 'js/working-context.js' %}?v={{ VERSION }}-working-report-picker"></script>
@@ -879,56 +880,13 @@
     const protocol = ws_proto
     const username = '{{ request.user.get_clean_username|escapejs }}';
 
-    {% comment %} Connect to channel for individual notifications {% endcomment %}
-    const ws_user = new WebSocket(
-      protocol + window.location.host +
-      '/ws/users/' + username + '/');
-
-    {% comment %} Connect to channel for all user notifications {% endcomment %}
-    const ws_all = new WebSocket(
-      protocol + window.location.host +
-      '/ws/users/all/');
-
-    {% comment %} Functions for sending messages {% endcomment %}
-    function sendMessage(socket, msg) {
-      {% comment %} Wait until the state of the socket is not ready and send the message when it is... {% endcomment %}
-      waitForSocketConnection(socket, function () {
-        socket.send(msg);
-      });
+    function showNotification(event) {
+      const {level, message, title} = JSON.parse(event.data).message;
+      displayToastTop({type: level, string: message, title});
     }
-
-    {% comment %} Make the function wait until the connection is made... {% endcomment %}
-    function waitForSocketConnection(socket, callback) {
-      setTimeout(
-        function () {
-          if (socket.readyState === 1) {
-            if (callback != null) {
-              callback();
-            }
-          } else {
-            console.log('Waiting for connection...')
-            waitForSocketConnection(socket, callback);
-          }
-        }, 5); // wait 5 millisecond for the connection...
+    for (const channel of [username, 'all']) {
+      connectNotifications(protocol + window.location.host + '/ws/users/' + channel + '/', {onMessage: showNotification});
     }
-
-    {% comment %} Handle receiving messages on channels {% endcomment %}
-    ws_user.onmessage = function (e) {
-      let data = JSON.parse(e.data);
-      displayToastTop({type: data.message.level, string: data.message.message, title: data.message.title});
-    }
-    ws_all.onmessage = function (e) {
-      let data = JSON.parse(e.data);
-      displayToastTop({type: data.message.level, string: data.message.message, title: data.message.title});
-    };
-
-    {% comment %} Handle unexpected WebSocket closures {% endcomment %}
-    ws_user.onclose = function () {
-      console.error('User notification WebSocket closed unexpectedly');
-    };
-    ws_all.onclose = function () {
-      console.error('Global notification WebSocket closed unexpectedly');
-    };
   {% endif %}
 
   // Make sidebar dropdowns behave like an accordion without overriding

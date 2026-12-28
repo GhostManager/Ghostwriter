@@ -26,10 +26,25 @@ test("report notifications recover from a transient close and stop on access den
     await spinner.evaluate((element) => { element.hidden = false; });
     sockets[1].send(JSON.stringify({ message: { status: "success" } }));
     await expect(spinner).toBeHidden();
-    await sockets[1].close({ code: 4403 });
+    // A second short-lived upgrade must retain the increased retry delay.
+    await page.clock.pauseAt(new Date(Date.now() + 10000));
+    await page.evaluate(() => {
+        const schedule = window.setTimeout.bind(window);
+        window.setTimeout = (handler, delay, ...args) => {
+            if (delay === 4000) document.body.dataset.retryDelay = String(delay);
+            return schedule(handler, delay, ...args);
+        };
+    });
+    await sockets[1].close({ code: 1012 });
+    await expect(page.locator("body")).toHaveAttribute("data-retry-delay", "4000");
+    await page.clock.fastForward(2500);
+    expect(sockets).toHaveLength(2);
+    await page.clock.fastForward(1500);
+    await expect.poll(() => sockets.length).toBe(3);
+    await sockets[2].close({ code: 4403 });
     await expect(page.locator("#status")).toHaveText("Access ended");
     await page.clock.fastForward(60_000);
-    expect(sockets).toHaveLength(2);
+    expect(sockets).toHaveLength(3);
 });
 
 test("report reconnect handles assignment revocation on the local stack", async ({ page, baseURL }) => {

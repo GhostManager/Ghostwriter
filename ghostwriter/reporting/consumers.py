@@ -7,7 +7,7 @@ import json
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncWebsocketConsumer
 
-from ghostwriter.modules.websocket import current_socket_user, deny_socket_connection
+from ghostwriter.modules.websocket import current_socket_user, deny_socket_connection, socket_user_allowed
 
 # Ghostwriter Libraries
 from ghostwriter.reporting.models import Report, ReportFindingLink
@@ -15,7 +15,7 @@ from ghostwriter.reporting.models import Report, ReportFindingLink
 
 def user_can_access_report(report_id, user):
     """Return whether the user can connect to a report WebSocket group."""
-    if not user.is_active:
+    if not socket_user_allowed(user):
         return False
     try:
         report = Report.objects.get(pk=report_id)
@@ -26,7 +26,7 @@ def user_can_access_report(report_id, user):
 
 def user_can_access_report_finding(finding_id, user):
     """Return whether the user can connect to a report-finding WebSocket group."""
-    if not user.is_active:
+    if not socket_user_allowed(user):
         return False
     try:
         finding = ReportFindingLink.objects.get(pk=finding_id)
@@ -65,7 +65,11 @@ class ReportConsumer(AsyncWebsocketConsumer):
     # Message type of ``message`` for general communication
     async def message(self, event):
         user = await current_socket_user(self.scope)
-        if user is None or not await user_can_access_report_async(self.report_id, user):
+        if user is None:
+            # A rotated session may already have a valid replacement browser cookie.
+            await self.close(code=1012)
+            return
+        if not await user_can_access_report_async(self.report_id, user):
             await self.close(code=4403)
             return
         message = event["message"]
@@ -101,7 +105,11 @@ class ReportFindingConsumer(AsyncWebsocketConsumer):
 
     async def message(self, event):
         user = await current_socket_user(self.scope)
-        if user is None or not await user_can_access_report_finding_async(self.finding_id, user):
+        if user is None:
+            # A rotated session may already have a valid replacement browser cookie.
+            await self.close(code=1012)
+            return
+        if not await user_can_access_report_finding_async(self.finding_id, user):
             await self.close(code=4403)
             return
         message = event["message"]

@@ -756,6 +756,14 @@ class HasuraWebhookTests(TestCase):
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response.json()["Expires"], http_date(expires.timestamp()))
 
+    def test_socket_authorization_honors_shortened_session(self):
+        session, _, token = UserSession.objects.create_token(self.user)
+        session.expires_at = timezone.now() + timedelta(seconds=10)
+        session.save(update_fields=["expires_at"])
+        response = self.client.get(self.uri, HTTP_AUTHORIZATION=f"Bearer {token}")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["Expires"], http_date(session.expires_at.timestamp()))
+
     def test_graphql_webhook_with_valid_jwt(self):
         _, token = generate_user_jwt(self.user)
         data = {

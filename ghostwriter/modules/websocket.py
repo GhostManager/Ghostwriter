@@ -3,10 +3,16 @@
 from importlib import import_module
 from types import SimpleNamespace
 
+from allauth.mfa.utils import is_mfa_enabled
 from channels.db import database_sync_to_async
 from channels.exceptions import StopConsumer
 from django.conf import settings
 from django.contrib.auth import get_user
+
+
+def socket_user_allowed(user):
+    """Match the HTTP account activity and MFA enrollment requirements."""
+    return user.is_authenticated and user.is_active and (not user.require_mfa or is_mfa_enabled(user))
 
 
 @database_sync_to_async

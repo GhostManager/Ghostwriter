@@ -22,7 +22,7 @@ def fixture(action, name, cookie=None):
     if action in ("setup-report", "setup-oplog"):
         user = UserFactory(username=name, email=f"{name}@example.invalid")
         client = ClientFactory(name=name)
-        project = ProjectFactory(codename=name, client=client, operator=user,
+        project = ProjectFactory(codename=name, client=client, operator=user, slack_channel="",
                                  project_type=ProjectTypeFactory(project_type=name))
         ProjectAssignmentFactory(project=project, operator=user, role=ProjectRoleFactory(project_role=name, position=None))
         if action == "setup-report":
