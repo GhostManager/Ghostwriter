@@ -185,6 +185,7 @@ class HasuraView(View):
         self.service_token_obj = None
         self.encoded_token = utils.get_bearer_token_from_request(request)
         self.jwt_token_type = None
+        self.login_session = None
         self.jwt_payload = None
         super().setup(request, *args, **kwargs)
 
@@ -229,6 +230,7 @@ class HasuraView(View):
                             )
                         except UserSession.DoesNotExist:
                             return self.invalid_token_response()
+                        self.login_session = session
                         self.user_obj = session.user
                     elif token_type == utils.COLLAB_JWT_TYPE:
                         if not self.allow_collab_jwt:
@@ -836,6 +838,8 @@ class GraphqlAuthenticationWebhook(HasuraView):
             expires = django_timezone.now().timestamp() + 30
             if self.jwt_payload:
                 expires = min(expires, self.jwt_payload["exp"])
+            if self.login_session is not None:
+                expires = min(expires, self.login_session.expires_at.timestamp())
             credential = self.api_key_obj or self.service_token_obj
             if credential and credential.expiry_date:
                 expires = min(expires, credential.expiry_date.timestamp())

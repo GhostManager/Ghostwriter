@@ -1,9 +1,10 @@
 # Standard Libraries
 import logging
 from datetime import timedelta
+from unittest.mock import patch
 
 # Django Imports
-from django.contrib.auth.hashers import check_password
+from django.contrib.auth.hashers import check_password, make_password
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, connection, transaction
 from django.test import TestCase
@@ -46,6 +47,21 @@ PASSWORD = "SuperNaturalReporting!"
 
 class ApiKeyModelTests(TestCase):
     """Collection of tests for :model:`api.APIKey`."""
+
+    def test_secret_cache_requires_matching_secret_and_current_hash(self):
+        for model in (APIKey, ServiceToken):
+            with self.subTest(model=model.__name__):
+                token = model(secret_hash=make_password("original"))
+                with patch("ghostwriter.api.models.check_password", wraps=check_password) as verify:
+                    self.assertTrue(token.check_secret("original"))
+                    self.assertTrue(token.check_secret("original"))
+                    self.assertEqual(verify.call_count, 1)
+                    self.assertFalse(token.check_secret("wrong"))
+                    self.assertFalse(token.check_secret("wrong"))
+                    self.assertEqual(verify.call_count, 3)
+                    token.secret_hash = make_password("replacement")
+                    self.assertFalse(token.check_secret("original"))
+                    self.assertTrue(token.check_secret("replacement"))
 
     @classmethod
     def setUpTestData(cls):
