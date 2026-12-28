@@ -1,13 +1,20 @@
 """Session authentication for long-lived Django Channels connections."""
 
+# Standard Libraries
+import json
 from importlib import import_module
 from types import SimpleNamespace
+from typing import NoReturn
 
+# Django Imports
+from django.conf import settings
+from django.contrib.auth import get_user
+
+# 3rd Party Libraries
 from allauth.mfa.utils import is_mfa_enabled
 from channels.db import database_sync_to_async
 from channels.exceptions import StopConsumer
-from django.conf import settings
-from django.contrib.auth import get_user
+from channels.generic.websocket import AsyncWebsocketConsumer
 
 
 def socket_user_allowed(user):
@@ -26,9 +33,28 @@ def current_socket_user(scope):
     return None
 
 
-async def deny_socket_connection(consumer):
-    """Deliver a browser-visible denial before joining any protected groups."""
+async def deny_socket_connection(consumer) -> NoReturn:
+    """Send a browser-visible denial and raise StopConsumer before joining any group."""
     # Closing before accept rejects the HTTP upgrade and hides 4403 from the client.
     await consumer.accept()
     await consumer.close(code=4403)
     raise StopConsumer()
+
+
+class NotificationConsumer(AsyncWebsocketConsumer):
+    """Reauthorize server notifications until this connection starts closing."""
+
+    closing = False
+
+    async def deliver_notification(self, event, can_access, resource_id):
+        if self.closing:
+            return
+        user = await current_socket_user(self.scope)
+        if user is not None and await can_access(resource_id, user):
+            await self.send(text_data=json.dumps({"message": event["message"]}))
+            return
+
+        # Ignore queued events until disconnect. A rotated cookie can retry once
+        # with its new session, while an explicit permission denial ends retries.
+        self.closing = True
+        await self.close(code=1012 if user is None else 4403)

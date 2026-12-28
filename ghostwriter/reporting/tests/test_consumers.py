@@ -1,14 +1,15 @@
 # Standard Libraries
 import logging
-from unittest.mock import AsyncMock, patch
-
 from asgiref.sync import async_to_sync
 from asgiref.testing import ApplicationCommunicator
-from channels.layers import InMemoryChannelLayer
-from channels.routing import URLRouter
+from unittest.mock import AsyncMock, patch
 
 # Django Imports
 from django.test import TransactionTestCase, override_settings
+
+# 3rd Party Libraries
+from channels.layers import InMemoryChannelLayer
+from channels.routing import URLRouter
 
 # Ghostwriter Libraries
 from ghostwriter.factories import (
@@ -110,7 +111,14 @@ class ReportingConsumerAccessTests(TransactionTestCase):
         async_to_sync(consumer.message)({"message": "private"})
         consumer.close.assert_awaited_once_with(code=1012)
         consumer.send.assert_not_awaited()
-        consumer.scope["session"] = replacement
+        async_to_sync(consumer.message)({"message": "queued"})
+        consumer.close.assert_awaited_once_with(code=1012)
+        consumer.send.assert_not_awaited()
+        consumer = ReportConsumer()
+        consumer.report_id = self.report.pk
+        consumer.close = AsyncMock()
+        consumer.send = AsyncMock()
+        consumer.scope = {"session": replacement, "user": self.user}
         async_to_sync(consumer.message)({"message": "allowed"})
         consumer.send.assert_awaited_once()
         type(self.user).objects.filter(pk=self.user.pk).update(require_mfa=True)
@@ -136,6 +144,7 @@ class ReportingConsumerAccessTests(TransactionTestCase):
         ProjectAssignment.objects.filter(project=self.report.project, operator=self.user).delete()
         for handler in (report.status_update, finding.message):
             async_to_sync(handler)({"message": "revoked"})
+            async_to_sync(handler)({"message": "queued"})
         for consumer in (report, finding):
             consumer.close.assert_awaited_once_with(code=4403)
             consumer.send.assert_awaited_once()

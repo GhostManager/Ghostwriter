@@ -1,4 +1,4 @@
-"""Local Compose fixture for the Chromium WebSocket reconnect tests."""
+"""Local Compose fixture for the browser WebSocket reconnect tests."""
 from importlib import import_module
 
 from asgiref.sync import async_to_sync

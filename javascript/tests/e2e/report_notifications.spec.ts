@@ -14,6 +14,7 @@ test("report notifications recover from a transient close and stop on access den
         "../../../ghostwriter/static/js/report-notifications.js", import.meta.url
     )) });
     await page.addScriptTag({ content: `
+        Math.random = () => 0.5;
         function displayToastTop({title}) { document.querySelector('#status').textContent = title; }
         connectReportNotifications('ws://report.test/ws/reports/17/', {
             hide() { document.querySelector('#spinner').hidden = true; }
@@ -31,15 +32,15 @@ test("report notifications recover from a transient close and stop on access den
     await page.evaluate(() => {
         const schedule = window.setTimeout.bind(window);
         window.setTimeout = (handler, delay, ...args) => {
-            if (delay === 4000) document.body.dataset.retryDelay = String(delay);
+            if (delay === 3000) document.body.dataset.retryDelay = String(delay);
             return schedule(handler, delay, ...args);
         };
     });
     await sockets[1].close({ code: 1012 });
-    await expect(page.locator("body")).toHaveAttribute("data-retry-delay", "4000");
-    await page.clock.fastForward(2500);
+    await expect(page.locator("body")).toHaveAttribute("data-retry-delay", "3000");
+    await page.clock.fastForward(2999);
     expect(sockets).toHaveLength(2);
-    await page.clock.fastForward(1500);
+    await page.clock.fastForward(1);
     await expect.poll(() => sockets.length).toBe(3);
     await sockets[2].close({ code: 4403 });
     await expect(page.locator("#status")).toHaveText("Access ended");

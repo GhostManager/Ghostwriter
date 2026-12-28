@@ -48,7 +48,7 @@
   {% include "snippets/editor_shortcuts_config.html" %}
 
   <!-- Ghostwriter JS & CSS -->
-  <script src="{% static 'js/report-notifications.js' %}"></script>
+  <script src="{% static 'js/report-notifications.js' %}?v={{ VERSION }}"></script>
   <script src="{% static 'js/project.js' %}?v={{ VERSION }}-rich-text-tables"></script>
   <script src="{% static 'js/active-report.js' %}?v={{ VERSION }}-working-report-picker"></script>
   <script src="{% static 'js/working-context.js' %}?v={{ VERSION }}-working-report-picker"></script>
