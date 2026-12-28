@@ -22,6 +22,7 @@ from taggit.models import TaggedItem
 # Ghostwriter Libraries
 from ghostwriter.commandcenter.models import ExtraFieldSpec
 from ghostwriter.modules.custom_serializers import OplogEntrySerializer
+from ghostwriter.modules.websocket import current_socket_user
 from ghostwriter.oplog.models import Oplog, OplogEntry
 from ghostwriter.users.models import User
 
@@ -85,10 +86,10 @@ def create_oplog_entry(oplog_id, user):
 
 
 @database_sync_to_async
-def delete_oplog_entry(entry_id, user):
+def delete_oplog_entry(entry_id, user, oplog_id):
     """Attempt to delete the log entry with the given entry ID."""
     try:
-        entry = OplogEntry.objects.get(pk=entry_id)
+        entry = OplogEntry.objects.get(pk=entry_id, oplog_id=oplog_id)
         if entry.oplog_id.project.user_can_edit(user):
             entry.delete()
         else:
@@ -104,10 +105,10 @@ def delete_oplog_entry(entry_id, user):
 
 
 @database_sync_to_async
-def copy_oplog_entry(entry_id, user):
+def copy_oplog_entry(entry_id, user, oplog_id):
     """Attempt to copy the log entry with the given entry ID."""
     try:
-        entry = OplogEntry.objects.get(pk=entry_id)
+        entry = OplogEntry.objects.get(pk=entry_id, oplog_id=oplog_id)
     except OplogEntry.DoesNotExist:
         logger.warning("Failed to copy log entry %s because that entry ID does not exist.", entry_id)
         return
@@ -234,17 +235,26 @@ class OplogEntryConsumer(AsyncWebsocketConsumer):
         return OplogEntrySerializer(entries, many=True).data
 
     @database_sync_to_async
-    def get_single_entry(self, entry_id: int, user: User):
+    def get_single_entry(self, entry_id: int, user: User, oplog_id: int):
         """Fetch and serialize a single :model:`oplog.OplogEntry` by ID for deep-linking."""
         try:
-            entry = OplogEntry.objects.get(pk=entry_id)
+            entry = OplogEntry.objects.get(pk=entry_id, oplog_id=oplog_id)
         except OplogEntry.DoesNotExist:
             return None
         if not entry.user_can_view(user):
             return None
         return OplogEntrySerializer(entry).data
 
+    async def authorized_user(self):
+        user = await current_socket_user(self.scope)
+        if user and await user_can_access_oplog_async(self.scope["url_route"]["kwargs"]["pk"], user):
+            return user
+        await self.close(code=4403)
+        return None
+
     async def send_oplog_entry(self, event):
+        if not await self.authorized_user():
+            return
         await self.send(text_data=event["text"])
 
     async def connect(self):
@@ -263,24 +273,32 @@ class OplogEntryConsumer(AsyncWebsocketConsumer):
         await self.accept()
 
     async def disconnect(self, close_code):
+        await self.channel_layer.group_discard(str(self.scope["url_route"]["kwargs"]["pk"]), self.channel_name)
         logger.info("WebSocket disconnected with close code: %s", close_code)
 
     async def receive(self, text_data=None, bytes_data=None):
-        user = self.scope["user"]
+        user = await self.authorized_user()
+        if user is None:
+            return
+        oplog_id = self.scope["url_route"]["kwargs"]["pk"]
         json_data = json.loads(text_data)
+        if json_data["action"] in ("create", "sync") and str(json_data.get("oplog_id")) != str(oplog_id):
+            await self.close(code=4403)
+            return
+
         if json_data["action"] == "delete":
             oplog_entry_id = int(json_data["oplogEntryId"])
-            await delete_oplog_entry(oplog_entry_id, user)
+            await delete_oplog_entry(oplog_entry_id, user, oplog_id)
 
         if json_data["action"] == "copy":
             oplog_entry_id = int(json_data["oplogEntryId"])
-            await copy_oplog_entry(oplog_entry_id, user)
+            await copy_oplog_entry(oplog_entry_id, user, oplog_id)
 
         if json_data["action"] == "create":
             modal_request_id = json_data.get("modal_request_id")
             if not isinstance(modal_request_id, str):
                 modal_request_id = None
-            entry_id = await create_oplog_entry(json_data["oplog_id"], self.scope["user"])
+            entry_id = await create_oplog_entry(oplog_id, user)
             if modal_request_id is not None:
                 await self.send(
                     text_data=json.dumps(
@@ -293,7 +311,6 @@ class OplogEntryConsumer(AsyncWebsocketConsumer):
                 )
 
         if json_data["action"] == "sync":
-            oplog_id = json_data["oplog_id"]
             offset = json_data["offset"]
             filter = json_data.get("filter", "")
             entries = await self.get_log_entries(oplog_id, offset, user, filter)
@@ -310,7 +327,7 @@ class OplogEntryConsumer(AsyncWebsocketConsumer):
 
         if json_data["action"] == "fetch_entry":
             entry_id = int(json_data["oplogEntryId"])
-            entry = await self.get_single_entry(entry_id, user)
+            entry = await self.get_single_entry(entry_id, user, oplog_id)
             if entry is not None:
                 message = json.dumps({"action": "fetch_entry", "data": entry})
                 await self.send(text_data=message)
