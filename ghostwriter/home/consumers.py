@@ -6,6 +6,8 @@ import json
 # 3rd Party Libraries
 from channels.generic.websocket import AsyncWebsocketConsumer
 
+from ghostwriter.modules.websocket import current_socket_user
+
 
 def user_can_access_channel(username, user):
     """Return whether a user can connect to the requested notification channel."""
@@ -37,14 +39,13 @@ class UserConsumer(AsyncWebsocketConsumer):
         await self.accept()
 
     async def disconnect(self, close_code):
-        if self.user and self.user_group_name and self.user.is_active:
+        if self.user_group_name:
             await self.channel_layer.group_discard(self.user_group_name, self.channel_name)
 
-    async def receive(self, text_data):
-        text_data_json = json.loads(text_data)
-        message = text_data_json["message"]
-        await self.channel_layer.group_send(self.user_group_name, {"type": "message", "message": message})
-
     async def message(self, event):
+        user = await current_socket_user(self.scope)
+        if user is None or not user_can_access_channel(self.username, user):
+            await self.close(code=4403)
+            return
         message = event["message"]
         await self.send(text_data=json.dumps({"message": message}))

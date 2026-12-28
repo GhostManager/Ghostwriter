@@ -1,8 +1,11 @@
 # Standard Libraries
 import logging
+from unittest.mock import AsyncMock
+
+from asgiref.sync import async_to_sync
 
 # Django Imports
-from django.test import TestCase
+from django.test import TransactionTestCase
 
 # Ghostwriter Libraries
 from ghostwriter.factories import (
@@ -12,26 +15,28 @@ from ghostwriter.factories import (
     UserFactory,
 )
 from ghostwriter.reporting.consumers import (
+    ReportConsumer,
+    ReportFindingConsumer,
     user_can_access_report,
     user_can_access_report_finding,
 )
+from ghostwriter.rolodex.models import ProjectAssignment
 
 logging.disable(logging.CRITICAL)
 
 PASSWORD = "SuperNaturalReporting!"
 
 
-class ReportingConsumerAccessTests(TestCase):
+class ReportingConsumerAccessTests(TransactionTestCase):
     """Tests for reporting WebSocket access decisions."""
 
-    @classmethod
-    def setUpTestData(cls):
-        cls.report = ReportFactory()
-        cls.finding = ReportFindingLinkFactory(report=cls.report)
-        cls.user = UserFactory(password=PASSWORD)
-        cls.other_user = UserFactory(password=PASSWORD)
-        cls.inactive_user = UserFactory(password=PASSWORD, is_active=False)
-        ProjectAssignmentFactory(project=cls.report.project, operator=cls.user)
+    def setUp(self):
+        self.report = ReportFactory()
+        self.finding = ReportFindingLinkFactory(report=self.report)
+        self.user = UserFactory(password=PASSWORD)
+        self.other_user = UserFactory(password=PASSWORD)
+        self.inactive_user = UserFactory(password=PASSWORD, is_active=False)
+        ProjectAssignmentFactory(project=self.report.project, operator=self.user)
 
     def test_assigned_user_can_access_report_socket(self):
         self.assertTrue(user_can_access_report(self.report.id, self.user))
@@ -72,3 +77,25 @@ class ReportingConsumerAccessTests(TestCase):
 
     def test_none_finding_id_denies_socket_access(self):
         self.assertFalse(user_can_access_report_finding(None, self.user))
+
+    def test_report_notifications_require_current_membership_and_server_origin(self):
+        self.client.force_login(self.user)
+        report = ReportConsumer()
+        report.report_id = self.report.pk
+        finding = ReportFindingConsumer()
+        finding.finding_id = self.finding.pk
+        for consumer in (report, finding):
+            consumer.scope = {"user": self.user, "session": self.client.session}
+            consumer.channel_layer = AsyncMock()
+            consumer.send = AsyncMock()
+            consumer.close = AsyncMock()
+            async_to_sync(consumer.receive)(text_data='{"message":"forged"}')
+            consumer.channel_layer.group_send.assert_not_awaited()
+            async_to_sync(consumer.message)({"message": "authorized"})
+            consumer.send.assert_awaited_once()
+        ProjectAssignment.objects.filter(project=self.report.project, operator=self.user).delete()
+        for handler in (report.status_update, finding.message):
+            async_to_sync(handler)({"message": "revoked"})
+        for consumer in (report, finding):
+            consumer.close.assert_awaited_once_with(code=4403)
+            consumer.send.assert_awaited_once()

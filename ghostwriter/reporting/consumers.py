@@ -7,6 +7,8 @@ import json
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncWebsocketConsumer
 
+from ghostwriter.modules.websocket import current_socket_user
+
 # Ghostwriter Libraries
 from ghostwriter.reporting.models import Report, ReportFindingLink
 
@@ -58,23 +60,21 @@ class ReportConsumer(AsyncWebsocketConsumer):
         await self.accept()
 
     async def disconnect(self, close_code):
-        if self.user and self.report_group_name and self.user.is_active:
+        if self.report_group_name:
             await self.channel_layer.group_discard(self.report_group_name, self.channel_name)
-
-    async def receive(self, text_data):
-        text_data_json = json.loads(text_data)
-        message = text_data_json["message"]
-        await self.channel_layer.group_send(self.report_group_name, {"type": "message", "message": message})
 
     # Message type of ``message`` for general communication
     async def message(self, event):
+        user = await current_socket_user(self.scope)
+        if user is None or not await user_can_access_report_async(self.report_id, user):
+            await self.close(code=4403)
+            return
         message = event["message"]
         await self.send(text_data=json.dumps({"message": message}))
 
     # Message type of ``status_update`` for report generation status
     async def status_update(self, event):
-        message = event["message"]
-        await self.send(text_data=json.dumps({"message": message}))
+        await self.message(event)
 
 
 class ReportFindingConsumer(AsyncWebsocketConsumer):
@@ -98,14 +98,13 @@ class ReportFindingConsumer(AsyncWebsocketConsumer):
         await self.accept()
 
     async def disconnect(self, close_code):
-        if self.user and self.finding_group_name and self.user.is_active:
+        if self.finding_group_name:
             await self.channel_layer.group_discard(self.finding_group_name, self.channel_name)
 
-    async def receive(self, text_data):
-        text_data_json = json.loads(text_data)
-        message = text_data_json["message"]
-        await self.channel_layer.group_send(self.finding_group_name, {"type": "message", "message": message})
-
     async def message(self, event):
+        user = await current_socket_user(self.scope)
+        if user is None or not await user_can_access_report_finding_async(self.finding_id, user):
+            await self.close(code=4403)
+            return
         message = event["message"]
         await self.send(text_data=json.dumps({"message": message}))
