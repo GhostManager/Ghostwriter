@@ -1,11 +1,14 @@
 # Standard Libraries
 import logging
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from asgiref.sync import async_to_sync
+from asgiref.testing import ApplicationCommunicator
+from channels.layers import InMemoryChannelLayer
+from channels.routing import URLRouter
 
 # Django Imports
-from django.test import TransactionTestCase
+from django.test import TransactionTestCase, override_settings
 
 # Ghostwriter Libraries
 from ghostwriter.factories import (
@@ -20,6 +23,7 @@ from ghostwriter.reporting.consumers import (
     user_can_access_report,
     user_can_access_report_finding,
 )
+from ghostwriter.reporting.routing import websocket_urlpatterns
 from ghostwriter.rolodex.models import ProjectAssignment
 
 logging.disable(logging.CRITICAL)
@@ -77,6 +81,42 @@ class ReportingConsumerAccessTests(TransactionTestCase):
 
     def test_none_finding_id_denies_socket_access(self):
         self.assertFalse(user_can_access_report_finding(None, self.user))
+
+    @override_settings(CHANNEL_LAYERS={"default": {"BACKEND": "channels.layers.InMemoryChannelLayer"}})
+    async def test_denied_report_and_finding_handshakes(self):
+        self.user.require_mfa = True
+        for user in (self.other_user, self.user):
+            for path in (f"/ws/reports/{self.report.pk}/", f"/ws/reports/findings/{self.finding.pk}/"):
+                with self.subTest(user=user.pk, path=path), patch.object(
+                    InMemoryChannelLayer, "group_add", new_callable=AsyncMock
+                ) as join:
+                    socket = ApplicationCommunicator(URLRouter(websocket_urlpatterns),
+                                                     {"type": "websocket", "path": path, "user": user})
+                    await socket.send_input({"type": "websocket.connect"})
+                    self.assertEqual((await socket.receive_output())["type"], "websocket.accept")
+                    self.assertEqual(await socket.receive_output(), {"type": "websocket.close", "code": 4403})
+                    await socket.wait()
+                    join.assert_not_awaited()
+
+    def test_rotated_session_can_reconnect_but_original_socket_cannot_deliver(self):
+        self.client.force_login(self.user)
+        consumer = ReportConsumer()
+        consumer.report_id = self.report.pk
+        consumer.scope = {"user": self.user, "session": self.client.session}
+        consumer.close = AsyncMock()
+        consumer.send = AsyncMock()
+        replacement = self.client.session
+        replacement.cycle_key()
+        async_to_sync(consumer.message)({"message": "private"})
+        consumer.close.assert_awaited_once_with(code=1012)
+        consumer.send.assert_not_awaited()
+        consumer.scope["session"] = replacement
+        async_to_sync(consumer.message)({"message": "allowed"})
+        consumer.send.assert_awaited_once()
+        type(self.user).objects.filter(pk=self.user.pk).update(require_mfa=True)
+        async_to_sync(consumer.message)({"message": "private"})
+        consumer.close.assert_awaited_with(code=4403)
+        consumer.send.assert_awaited_once()
 
     def test_report_notifications_require_current_membership_and_server_origin(self):
         self.client.force_login(self.user)

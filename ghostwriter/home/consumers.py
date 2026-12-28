@@ -4,18 +4,22 @@
 import json
 
 # 3rd Party Libraries
+from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncWebsocketConsumer
 
-from ghostwriter.modules.websocket import current_socket_user
+from ghostwriter.modules.websocket import current_socket_user, deny_socket_connection, socket_user_allowed
 
 
 def user_can_access_channel(username, user):
     """Return whether a user can connect to the requested notification channel."""
-    if not user.is_active:
+    if not socket_user_allowed(user):
         return False
     if username == "all":
         return True
     return username == user.get_clean_username()
+
+
+user_can_access_channel_async = database_sync_to_async(user_can_access_channel)
 
 
 class UserConsumer(AsyncWebsocketConsumer):
@@ -30,9 +34,8 @@ class UserConsumer(AsyncWebsocketConsumer):
     async def connect(self):
         self.user = self.scope["user"]
         self.username = self.scope["url_route"]["kwargs"]["username"]
-        if not user_can_access_channel(self.username, self.user):
-            await self.close(code=4403)
-            return
+        if not await user_can_access_channel_async(self.username, self.user):
+            await deny_socket_connection(self)
 
         self.user_group_name = "notify_%s" % self.username
         await self.channel_layer.group_add(self.user_group_name, self.channel_name)
@@ -44,7 +47,10 @@ class UserConsumer(AsyncWebsocketConsumer):
 
     async def message(self, event):
         user = await current_socket_user(self.scope)
-        if user is None or not user_can_access_channel(self.username, user):
+        if user is None:
+            await self.close(code=1012)
+            return
+        if not await user_can_access_channel_async(self.username, user):
             await self.close(code=4403)
             return
         message = event["message"]

@@ -75,6 +75,6 @@ class UserConsumerAccessTests(TransactionTestCase):
         self.assertEqual(json.loads(result["text"]), {"message": "authorized"})
         await self.async_client.alogout()
         await layer.group_send("notify_all", {"type": "message", "message": "private"})
-        self.assertEqual(await listener.receive_output(), {"type": "websocket.close", "code": 4403})
+        self.assertEqual(await listener.receive_output(), {"type": "websocket.close", "code": 1012})
         await listener.send_input({"type": "websocket.disconnect", "code": 1000})
         await listener.wait()
