@@ -148,7 +148,8 @@ class OplogEntryConsumer(AsyncWebsocketConsumer):
             return OplogEntrySerializer([], many=True).data
 
         entries = OplogEntry.objects.filter(oplog_id=oplog_id)
-        if filter:
+        terms = filter.split() if filter else []
+        if terms:
             # Build search vectors.
             # english_vector_args should contain fields containing mostly English text, and will be stemmed.
             # simple_vector_args should contain fields that won't be stemmed.
@@ -218,7 +219,7 @@ class OplogEntryConsumer(AsyncWebsocketConsumer):
                     term, config="simple", search_type="raw"
                 )
 
-            query = reduce(lambda a, b: a & b, (q_term(term) for term in filter.split()))
+            query = reduce(lambda a, b: a & b, (q_term(term) for term in terms))
 
             # Run query
             entries = (

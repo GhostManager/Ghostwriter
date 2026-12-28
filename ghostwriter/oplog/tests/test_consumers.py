@@ -62,6 +62,24 @@ class OplogConsumerAccessTests(TransactionTestCase):
         consumer.send = AsyncMock()
         return consumer
 
+    def test_whitespace_only_sync_returns_all_entries_and_keeps_socket_usable(self):
+        entry = OplogEntryFactory(oplog_id=self.oplog)
+        consumer = self.authenticated_consumer()
+        consumer.close = AsyncMock()
+        for search in (" ", "\t  ", ""):
+            with self.subTest(search=search):
+                async_to_sync(consumer.receive)(json.dumps({
+                    "action": "sync", "oplog_id": self.oplog.pk, "offset": 0, "filter": search,
+                }))
+                response = json.loads(consumer.send.await_args.kwargs["text_data"])
+                self.assertEqual(response["filter"], search)
+                self.assertEqual([row["id"] for row in response["data"]], [entry.pk])
+        async_to_sync(consumer.receive)(json.dumps({"action": "fetch_entry", "oplogEntryId": entry.pk}))
+        response = json.loads(consumer.send.await_args.kwargs["text_data"])
+        self.assertEqual(response["action"], "fetch_entry")
+        self.assertEqual(response["data"]["id"], entry.pk)
+        consumer.close.assert_not_awaited()
+
     @patch(
         "ghostwriter.oplog.consumers.create_oplog_entry",
         new_callable=AsyncMock,
