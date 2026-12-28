@@ -34,7 +34,7 @@ CONTROL_CHARACTER_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
 # Cache only successful hash comparisons. Database-backed authorization runs on every request.
-_verified_secrets = LocMemCache("ghostwriter.verified-token-secrets", {"TIMEOUT": 300, "MAX_ENTRIES": 2048})
+_verified_secrets = LocMemCache("ghostwriter.verified-token-secrets", {"TIMEOUT": 300, "OPTIONS": {"MAX_ENTRIES": 2048}})
 
 
 def _verified_token_secret(secret: str, encoded: str) -> bool:
