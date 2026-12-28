@@ -1,7 +1,7 @@
 
 from functools import partial
 
-from docxtpl import DocxTemplate, RichText
+from docform import DocxTemplate, RichText
 
 from ghostwriter.modules.reportwriter.base.docx import ExportDocxBase
 from ghostwriter.modules.reportwriter.log_dependencies import LOG_KEYS, template_variables
@@ -40,7 +40,7 @@ def _word_template_variables(path, filename_template, env):
     sources.append(filename_template)
     variables = set().union(*(template_variables(env, source) for source in sources))
 
-    # docxtpl and Ghostwriter both render properties. Even a constant
+    # docform and Ghostwriter both render properties. Even a constant
     # expression in the first pass can produce Jinja for the second pass.
     for element in document.core_properties._element:
         source = element.text or ""
