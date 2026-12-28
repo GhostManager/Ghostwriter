@@ -56,7 +56,8 @@ export async function verifyRevokedReconnect(page: Page, baseURL: string, kind: 
         await expect.poll(() => page.evaluate("closes.slice()")).toEqual([4000, 4000]);
         fixture("revoke", name);
         const delivered = await page.evaluate("messages.length");
-        await page.clock.fastForward(5000);
+        // The second interruption occurs before the replacement is healthy.
+        await page.clock.fastForward(10000);
         await expect.poll(() => page.evaluate("closes.slice()")).toEqual([4000, 4000, 4403]);
         await page.clock.fastForward(60_000);
         expect(await states()).toEqual([3, 3, 3]);

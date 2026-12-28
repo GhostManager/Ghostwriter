@@ -1152,8 +1152,9 @@ $(document).ready(function () {
         let endpoint = protocol + window.location.host + '/ws' + window.location.pathname;
         socket = new WebSocket(endpoint);
 
+        let healthyTimer;
         socket.onopen = function () {
-            retryDelay = 5000;
+            healthyTimer = setTimeout(() => { retryDelay = 5000; }, 30000);
             updateSocketActions();
             // A request from the previous connection cannot receive a reply here.
             pendingOperation = null;
@@ -1291,6 +1292,7 @@ $(document).ready(function () {
         };
 
         socket.onclose = function (event) {
+            clearTimeout(healthyTimer);
             if (pendingDeleteEntryId !== null) {
                 pendingDeleteEntryId = null;
                 $('#oplog-entry-delete-modal').modal('hide');

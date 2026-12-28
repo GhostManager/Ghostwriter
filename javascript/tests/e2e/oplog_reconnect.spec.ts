@@ -18,11 +18,11 @@ test("oplog retries an interrupted sync and stops reconnecting after access deni
     const sockets: WebSocketRoute[] = [];
     await page.routeWebSocket("ws://oplog.test/ws/oplog/17/entries", (socket) => {
         sockets.push(socket);
-        const first = sockets.length === 1;
+        const interruptSync = sockets.length <= 2;
         socket.onMessage(async (message) => {
             const request = JSON.parse(message.toString());
             requests.push(request);
-            if (first) {
+            if (interruptSync) {
                 await socket.close({ code: 1011 });
             } else {
                 socket.send(JSON.stringify({ ...request, data: [] }));
@@ -30,22 +30,36 @@ test("oplog retries an interrupted sync and stops reconnecting after access deni
         });
     });
     await page.goto(url);
-    await page.clock.install();
+    await page.clock.install({ time: new Date('2030-01-01T12:00:00Z') });
     await page.addScriptTag({ content: 'const protocol = "ws://"; function displayToastTop() {}' });
     for (const name of ["jquery-3.6.1.min.js", "jquery.tablesorter.js", "oplog.js"]) {
         await page.addScriptTag({ path: scriptPath(name) });
     }
 
     const sync = { action: "sync", oplog_id: 17, offset: 0, filter: "needle" };
-    await expect.poll(() => requests, { timeout: 12_000 }).toEqual([sync, sync]);
+    const status = page.locator("#connectionStatus");
+    await expect(status).toHaveText("Disconnected");
+    await page.clock.pauseAt(new Date('2030-01-01T12:00:02Z'));
+    await page.clock.fastForward(5000);
+    await expect.poll(() => requests).toEqual([sync, sync]);
+    await expect(status).toHaveText("Disconnected");
+    await page.clock.fastForward(9999);
+    expect(sockets).toHaveLength(2);
+    await page.clock.fastForward(1);
+    await expect.poll(() => requests).toEqual([sync, sync, sync]);
     await expect(page.locator("#oplogEmptyTitle")).toHaveText("No matching entries");
     await expect(page.locator("#oplogTableLoading")).toBeHidden();
-    expect(sockets).toHaveLength(2);
 
-    await sockets[1].close({ code: 4403 });
-    await expect(page.locator("#connectionStatus")).toHaveText("Access ended");
+    // Once the replacement stays open, its next retry uses the initial delay.
+    await page.clock.fastForward(30000);
+    await sockets[2].close({ code: 1011 });
+    await expect(status).toHaveText("Disconnected");
+    await page.clock.fastForward(5000);
+    await expect.poll(() => requests).toEqual([sync, sync, sync, sync]);
+    await sockets[3].close({ code: 4403 });
+    await expect(status).toHaveText("Access ended");
     await page.clock.fastForward(60_000);
-    expect(sockets).toHaveLength(2);
+    expect(sockets).toHaveLength(4);
 });
 
 test("oplog mutations require an open socket and recover after reconnect", async ({ page }) => {
