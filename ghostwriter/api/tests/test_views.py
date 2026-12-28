@@ -746,9 +746,14 @@ class HasuraWebhookTests(TestCase):
         expires = timezone.now() + timedelta(seconds=10)
         _, _, jwt = UserSession.objects.create_token(self.user, expires_at=expires)
         _, key = APIKey.objects.create_token(user=self.user, name="short", expiry_date=expires)
-        for token in (jwt, key):
-            with self.subTest(token_type="jwt" if token == jwt else "key"):
+        principal = ServicePrincipal.objects.create(name="Short-lived service", created_by=self.user)
+        _, service_token = ServiceToken.objects.create_token(
+            name="short", created_by=self.user, service_principal=principal, expiry_date=expires
+        )
+        for label, token in (("login JWT", jwt), ("API key", key), ("service token", service_token)):
+            with self.subTest(token_type=label):
                 response = self.client.get(self.uri, HTTP_AUTHORIZATION=f"Bearer {token}")
+                self.assertEqual(response.status_code, 200)
                 self.assertEqual(response.json()["Expires"], http_date(expires.timestamp()))
 
     def test_graphql_webhook_with_valid_jwt(self):
