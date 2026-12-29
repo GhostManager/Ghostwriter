@@ -7,7 +7,7 @@ from copy import deepcopy
 from functools import reduce
 
 # Django Imports
-from django.db.models import TextField, Func, Subquery, OuterRef, Value, F
+from django.db.models import TextField, Func, Subquery, OuterRef, Value, F, Q
 from django.db.models.functions import Cast, Left
 from django.db.models.expressions import CombinedExpression
 from django.utils import timezone
@@ -136,8 +136,12 @@ def copy_oplog_entry(entry_id, user, oplog_id):
 class OplogEntryConsumer(AsyncWebsocketConsumer):
     """This consumer handles WebSocket connections for :model:`oplog.OplogEntry`."""
 
+    # A Channels consumer instance belongs to one socket and its URL-bound oplog.
+    next_page_request = None
+    page_boundary = None
+
     @database_sync_to_async
-    def get_log_entries(self, oplog_id: int, offset: int, user: User, filter: str | None = None) -> ReturnList:
+    def get_log_entries(self, oplog_id: int, offset: int, user: User, filter: str | None = None, use_cursor=False) -> ReturnList:
         try:
             oplog = Oplog.objects.get(pk=oplog_id)
         except Oplog.DoesNotExist:
@@ -228,11 +232,22 @@ class OplogEntryConsumer(AsyncWebsocketConsumer):
                     rank=SearchRank(vector, query),
                 )
                 .filter(search=query)
-                .order_by("-start_date", "-pk")
             )
-        else:
-            entries = entries.order_by("-start_date", "-pk")
-        entries = entries[offset : offset + 100]
+
+        start = offset
+        if use_cursor and offset and self.next_page_request == (filter, offset):
+            # Resume from the values seen on the last page, even if that row moved or was deleted.
+            date, pk = self.page_boundary
+            older = Q(start_date=date, pk__lt=pk)
+            # PostgreSQL sorts NULL dates first in descending order.
+            older |= Q(start_date__isnull=False) if date is None else Q(start_date__lt=date)
+            entries = entries.filter(older)
+            start = 0
+        entries = list(entries.order_by("-start_date", "-pk")[start : start + 100])
+        self.next_page_request = None
+        if use_cursor and entries:
+            self.page_boundary = (entries[-1].start_date, entries[-1].pk)
+            self.next_page_request = (filter, offset + len(entries))
         return OplogEntrySerializer(entries, many=True).data
 
     @database_sync_to_async
@@ -324,7 +339,7 @@ class OplogEntryConsumer(AsyncWebsocketConsumer):
         if json_data["action"] == "sync":
             offset = json_data["offset"]
             filter = json_data.get("filter", "")
-            entries = await self.get_log_entries(oplog_id, offset, user, filter)
+            entries = await self.get_log_entries(oplog_id, offset, user, filter, json_data.get("use_cursor") is True)
             message = json.dumps(
                 {
                     "action": "sync",
