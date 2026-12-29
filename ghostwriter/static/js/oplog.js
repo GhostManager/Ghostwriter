@@ -1256,7 +1256,8 @@ $(document).ready(function () {
                 let entryId = entry.id;
 
                 if (String($searchInput.val() || '').trim() !== '') {
-                    fetch(true);
+                    const sameFilter = $searchInput.val() === displayedFilter;
+                    fetch(true, sameFilter ? selectedEntryId ?? pendingSelectionId ?? requestedDetailId : null);
                     return;
                 }
 

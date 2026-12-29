@@ -213,11 +213,12 @@ test("oplog reconnect handles assignment revocation on the local stack", async (
 test("reconnect restores a paginated deep link and then the user's latest selection", async ({ page }) => {
     const url = "http://oplog.test/oplog/17/entries?entry=42";
     const fallbackConnections: number[] = [];
+    let interruptedRestore = false;
     await page.route(url, route => route.fulfill({
         contentType: "text/html",
         body: `<div class="oplog-split-container" data-oplog-id="17" data-evidence-upload-base-url="/entry/"></div>
             <script type="application/json" id="oplog_entry_extra_fields_spec">[]</script>
-            <div id="connectionStatus"></div><input id="searchInput"><div id="checkboxList" hidden></div>
+            <div id="connectionStatus"></div><input id="searchInput" value="Entry"><div id="checkboxList" hidden></div>
             <table><tbody id="oplogTableBody"></tbody></table><div id="oplogDetailContent"></div><div id="edit-modal"></div>`,
     }));
     await page.route("**/evidence/list", route => route.fulfill({ json: { result: "success", evidence: [] } }));
@@ -231,6 +232,11 @@ test("reconnect restores a paginated deep link and then the user's latest select
                 fallbackConnections.push(connection);
                 socket.send(JSON.stringify({action: "entry_unavailable", oplogEntryId: request.oplogEntryId}));
                 return;
+            }
+            // Interrupt the second page with a filtered live update before its stale reply arrives.
+            if (connection === 2 && request.offset === 1 && !interruptedRestore) {
+                interruptedRestore = true;
+                socket.send(JSON.stringify({ action: "create", data: { id: 41, operator_name: "Entry updated" } }));
             }
             const id = (connection >= 4 ? [42] : [41, 42])[request.offset];
             const data = id ? [{ id, operator_name: `Entry ${id}, connection ${connection}` }] : [];
@@ -250,6 +256,7 @@ test("reconnect restores a paginated deep link and then the user's latest select
     await expect(page.locator("#connectionStatus")).toHaveText("Disconnected");
     await page.clock.fastForward(5000);
     await expect(detail).toHaveText("Entry 42, connection 2");
+    expect(interruptedRestore).toBe(true);
     await expect(page.locator("#entry-42")).toHaveAttribute("aria-selected", "true");
 
     await page.locator("#entry-41").click();
