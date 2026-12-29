@@ -1,4 +1,4 @@
-import { verifyEditedPageBoundary, verifyRevokedReconnect } from "./fixtures/ws_live";
+import { verifyEditedPageBoundary, verifyRevokedReconnect, withLiveOplog } from "./fixtures/ws_live";
 import { expect, test, type WebSocketRoute } from "@playwright/test";
 import { fileURLToPath } from "node:url";
 
@@ -36,7 +36,7 @@ test("oplog retries an interrupted sync and stops reconnecting after access deni
         await page.addScriptTag({ path: scriptPath(name) });
     }
 
-    const sync = { action: "sync", oplog_id: 17, offset: 0, filter: "needle", use_cursor: true };
+    const sync = { action: "sync", oplog_id: 17, offset: 0, filter: "needle", cursor: null, request_id: expect.any(Number) };
     const status = page.locator("#connectionStatus");
     await expect(status).toHaveText("Disconnected");
     await page.clock.pauseAt(new Date('2030-01-01T12:00:02Z'));
@@ -197,6 +197,123 @@ test("oplog mutations require an open socket and recover after reconnect", async
     expect(actions).toHaveLength(7);
 });
 
+
+test.describe("live oplog edge cases", () => {
+    test.skip(!process.env.GW_LIVE_WS, "Requires the local Compose stack");
+    test.setTimeout(90_000);
+
+    test("date sanitization refreshes an active page boundary", async ({ page, baseURL }) => {
+        await withLiveOplog(page, baseURL!, async (url, action) => {
+            const { unseen } = JSON.parse(action("seed-pages"));
+            await page.goto(url);
+            const rows = page.locator("#oplogTableBody tr[data-entry-id]");
+            await expect(rows).toHaveCount(100, { timeout: 20_000 });
+            action("sanitize-dates");
+            await expect(page.locator(".oplog-detail-date")).toHaveText("");
+            await expect(rows).toHaveCount(100);
+            await page.locator("#oplogListScroll").evaluate(el => { el.scrollTop = el.scrollHeight; });
+            await expect(page.locator(`#entry-${unseen}`)).toHaveCount(1);
+            await expect(rows).toHaveCount(101);
+        });
+    });
+
+    test("a repeated search accepts only its own response and page boundary", async ({ page, baseURL }) => {
+        await withLiveOplog(page, baseURL!, async (url, action) => {
+            const { newest, unseen } = JSON.parse(action("seed-pages"));
+            await page.addInitScript(() => {
+                const held: (() => void)[] = [];
+                Object.assign(window, { held });
+                window.WebSocket = class extends WebSocket {
+                    constructor(url: string | URL, protocols?: string | string[]) {
+                        super(url, protocols);
+                        if (!this.url.includes("/ws/oplog/")) return;
+                        this.addEventListener("message", e => {
+                            const m = JSON.parse(e.data);
+                            if (!e.isTrusted || m.action !== "sync" || !m.filter) return;
+                            e.stopImmediatePropagation();
+                            held.push(() => this.dispatchEvent(new MessageEvent("message", { data: e.data })));
+                        });
+                    }
+                };
+            });
+            await page.goto(url);
+            const rows = page.locator("#oplogTableBody tr[data-entry-id]");
+            await expect(rows).toHaveCount(100, { timeout: 20_000 });
+            const search = page.locator("#searchInput");
+            const submit = async (value: string, count: number) => {
+                await search.fill(value);
+                await search.press("Enter");
+                await expect.poll(() => page.evaluate("held.length")).toBe(count);
+            };
+            await submit("ws", 1);
+            action("delete-newest");
+            await submit("absent", 2);
+            await submit("ws", 3);
+            await page.evaluate("held.splice(0).forEach(deliver => deliver())");
+            await expect(rows).toHaveCount(100, { timeout: 20_000 });
+            await expect(page.locator(`#entry-${newest}`)).toHaveCount(0);
+            await expect(page.locator(`#entry-${unseen}`)).toHaveCount(1);
+        });
+    });
+
+    test("a full page of existing live rows continues to the next unseen entry", async ({ page, baseURL }) => {
+        await withLiveOplog(page, baseURL!, async (url, action) => {
+            const { unseen } = JSON.parse(action("seed-three-pages"));
+            // Deliver the middle page's real entries as live updates just before its sync
+            // response. All 100 IDs are consequently already in the DOM at reconciliation.
+            await page.addInitScript(() => {
+                window.WebSocket = class extends WebSocket {
+                    constructor(url: string | URL, protocols?: string | string[]) {
+                        super(url, protocols);
+                        if (!this.url.includes("/ws/oplog/")) return;
+                        this.addEventListener("message", event => {
+                            const message = JSON.parse(event.data);
+                            if (message.action === "sync" && message.offset === 100) {
+                                for (const data of message.data) {
+                                    this.dispatchEvent(new MessageEvent("message", {
+                                        data: JSON.stringify({ action: "create", data }),
+                                    }));
+                                }
+                            }
+                        });
+                    }
+                };
+            });
+            await page.goto(url);
+            const rows = page.locator("#oplogTableBody tr[data-entry-id]");
+            await expect(rows).toHaveCount(100, { timeout: 20_000 });
+            await page.locator("#oplogListScroll").evaluate(el => { el.scrollTop = el.scrollHeight; });
+            await expect(page.locator(`#entry-${unseen}`)).toHaveCount(1);
+            await expect(rows).toHaveCount(201);
+        });
+    });
+
+    test("losing a committed Create acknowledgement warns before retry", async ({ page, baseURL }) => {
+        await withLiveOplog(page, baseURL!, async (url) => {
+            await page.addInitScript(() => {
+                window.WebSocket = class extends WebSocket {
+                    constructor(url: string | URL, protocols?: string | string[]) {
+                        super(url, protocols);
+                        if (!this.url.includes("/ws/oplog/")) return;
+                        this.addEventListener("message", e => {
+                            const m = JSON.parse(e.data);
+                            if (m.action !== "create_modal_ack") return;
+                            e.stopImmediatePropagation();
+                            Object.assign(window, { committedEntry: m.entry_id });
+                            this.close(4000, "test lost acknowledgement");
+                        });
+                    }
+                };
+            });
+            await page.goto(url);
+            await page.locator("#createNewEntryButton").click();
+            await expect.poll(() => page.evaluate("window.committedEntry")).toBeGreaterThan(0);
+            await expect(page.getByText("Entry creation unconfirmed", { exact: true })).toBeVisible();
+            await expect(page.locator("#createNewEntryButton")).toBeEnabled({ timeout: 15_000 });
+            await expect(page.locator("#oplogTableBody tr[data-entry-id]")).toHaveCount(1);
+        });
+    });
+});
 
 test("pagination keeps the next entry when the previous page boundary moves", async ({ page, baseURL }) => {
     test.skip(!process.env.GW_LIVE_WS, "Requires the local Compose stack");

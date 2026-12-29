@@ -1,4 +1,5 @@
 """Local Compose fixture for the browser WebSocket reconnect tests."""
+import json
 from datetime import timedelta
 from importlib import import_module
 
@@ -39,14 +40,27 @@ def fixture(action, name, cookie=None):
         session.force_login(user)
         return dict(path=path, socket=socket, cookieName=settings.SESSION_COOKIE_NAME,
                     cookie=session.session.session_key)
-    if action == "seed-pages":
+    if action in ("seed-pages", "seed-three-pages"):
         log = Oplog.objects.get(project__codename=name)
         now = timezone.now()
         rows = OplogEntry.objects.bulk_create([
-            OplogEntry(oplog_id=log, start_date=now, end_date=now, operator_name=name) for _ in range(101)
+            OplogEntry(oplog_id=log, start_date=now, end_date=now, operator_name=name) for _ in range(201 if action == "seed-three-pages" else 101)
         ])
         # PK breaks the date tie. The lowest PK starts on the second page.
-        return {"unseen": rows[0].pk, "boundary": rows[1].pk}
+        return {"unseen": rows[0].pk, "boundary": rows[1].pk, "newest": rows[-1].pk}
+    if action == "sanitize-dates":
+        log = Oplog.objects.get(project__codename=name)
+        manager = User.objects.get(username=name)
+        manager.role = "manager"
+        manager.save(update_fields=["role"])
+        client = SessionClient()
+        client.force_login(manager)
+        response = client.post(reverse("oplog:ajax_oplog_sanitize", args=[log.pk]),
+                               {"fields": json.dumps([{"name": "start_date"}])}, HTTP_HOST="localhost")
+        assert response.json()["result"] == "success", response.content
+        assert not log.entries.filter(start_date__isnull=False).exists()
+    if action == "delete-newest":
+        OplogEntry.objects.filter(oplog_id__project__codename=name).latest("pk").delete()
     if action == "move-page-boundary":
         entry = OplogEntry.objects.filter(oplog_id__project__codename=name).order_by("pk")[1]
         entry.start_date -= timedelta(days=1)

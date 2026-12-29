@@ -71,6 +71,8 @@ $(document).ready(function () {
     let errorDisplayed = false;
     let retryDelay = 5000;
     let nextPageOffset = 0;
+    let nextPageCursor = null;
+    let syncRequestId = 0;
     let pendingOperation = null;
     let displayedFilter = $searchInput.val();
     let accessEnded = false;
@@ -1142,13 +1144,14 @@ $(document).ready(function () {
         const new_offset = clear_existing ? 0 : nextPageOffset;
         if (pendingOperation !== null && pendingOperation.filter === new_filter && pendingOperation.offset === new_offset) return;
 
-        pendingOperation = { filter: new_filter, offset: new_offset };
+        pendingOperation = { filter: new_filter, offset: new_offset, id: ++syncRequestId };
         allEntriesFetched = false;
 
         if (clear_existing) {
             pendingSelectionId = selectionToRestore;
             requestedDetailId = null;
             nextPageOffset = 0;
+            nextPageCursor = null;
             displayedFilter = new_filter;
             $tableBody.find('tr').remove();
             entryDataStore = {};
@@ -1166,7 +1169,8 @@ $(document).ready(function () {
             action: 'sync',
             oplog_id: oplog_id,
             offset: new_offset,
-            use_cursor: true,
+            cursor: nextPageCursor,
+            request_id: pendingOperation.id,
             filter: new_filter,
         }));
     }
@@ -1191,17 +1195,25 @@ $(document).ready(function () {
         socket.onmessage = function (e) {
             let message = JSON.parse(e.data);
 
+            if (message.action === 'resync') {
+                pendingOperation = null;
+                fetch(true);
+                return;
+            }
             if (message.action === 'sync') {
-                if (!pendingOperation || pendingOperation.filter !== message.filter || pendingOperation.offset !== message.offset) return;
+                if (!pendingOperation || pendingOperation.id !== message.request_id) return;
                 pendingOperation = null;
 
                 let entries = message.data;
                 nextPageOffset += entries.length;
+                nextPageCursor = message.next_cursor;
+                let addedRows = false;
                 if (entries.length !== 0) {
                     entries.forEach(entry => {
                         // A live update may already have rendered a newer copy during sync.
                         if (!document.getElementById(`entry-${entry.id}`)) {
                             $tableBody.append(generateRow(entry));
+                            addedRows = true;
                         }
                     });
                 } else {
@@ -1237,6 +1249,8 @@ $(document).ready(function () {
                     let firstId = $tableBody.find('tr').first().data('entry-id');
                     selectEntry(firstId);
                 }
+                // A duplicate-only page does not extend the scroll area or trigger another scroll.
+                if (entries.length && !addedRows && !pendingOperation) fetch(false);
             } else if (message.action === 'create_modal_ack') {
                 if (message.modal_request_id !== pendingCreateModalRequestId) return;
 
@@ -1333,6 +1347,12 @@ $(document).ready(function () {
             if (pendingDeleteEntryId !== null) {
                 pendingDeleteEntryId = null;
                 $('#oplog-entry-delete-modal').modal('hide');
+            }
+            if (pendingCreateModalRequestId !== null) {
+                displayToastTop({
+                    type: 'warning', title: 'Entry creation unconfirmed', delay: 0,
+                    string: 'The connection closed before the server confirmed creation. Check the log after reconnecting before creating another entry.',
+                });
             }
             clearPendingCreate();
             $connectionStatus.removeClass('connected').addClass('disconnected');
