@@ -36,7 +36,7 @@ test("oplog retries an interrupted sync and stops reconnecting after access deni
         await page.addScriptTag({ path: scriptPath(name) });
     }
 
-    const sync = { action: "sync", oplog_id: 17, offset: 0, filter: "needle" };
+    const sync = { action: "sync", oplog_id: 17, offset: 0, filter: "needle", use_cursor: true };
     const status = page.locator("#connectionStatus");
     await expect(status).toHaveText("Disconnected");
     await page.clock.pauseAt(new Date('2030-01-01T12:00:02Z'));
