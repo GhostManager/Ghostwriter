@@ -225,6 +225,25 @@ test.describe("live oplog edge cases", () => {
         });
     });
 
+    test("an unrelated edit keeps a sanitized start date empty", async ({ page, baseURL }) => {
+        await withLiveOplog(page, baseURL!, async (url, action) => {
+            action("create-entry");
+            action("sanitize-dates");
+            await page.goto(url);
+            await page.getByRole("button", { name: "Edit entry", exact: true }).click();
+            const modal = page.locator("#edit-modal");
+            const start = modal.locator('[name="start_date"]');
+            await expect(start).toHaveValue("");
+            await expect(start).toHaveJSProperty("required", false);
+            await modal.locator('[name="operator_name"]').fill("Edited after sanitization");
+            await modal.getByRole("button", { name: "Save Entry" }).click();
+            await expect(modal).toBeHidden();
+            await page.reload();
+            await expect(page.locator(".oplog-detail-operator")).toHaveText("Edited after sanitization");
+            await expect(page.locator(".oplog-detail-date")).toHaveText("");
+        });
+    });
+
     test("date sanitization refreshes an active page boundary", async ({ page, baseURL }) => {
         await withLiveOplog(page, baseURL!, async (url, action) => {
             const { unseen } = JSON.parse(action("seed-pages"));
