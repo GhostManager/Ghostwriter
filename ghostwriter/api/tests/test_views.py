@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, time, timedelta
 from http import HTTPStatus
 from threading import Barrier
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 # Django Imports
 from django.conf import settings
@@ -61,6 +61,7 @@ from ghostwriter.factories import (
     ExtraFieldSpecFactory,
     FindingFactory,
     HistoryFactory,
+    MgrFactory,
     OplogEntryFactory,
     OplogEntryRecordingFactory,
     OplogFactory,
@@ -3648,19 +3649,77 @@ class GraphqlOplogEntryEventTests(TestCase):
         )
         self.assertEqual(response.status_code, 200)
 
-    def test_delayed_entry_events_preserve_dates_cleared_by_sanitization(self):
-        from ghostwriter.oplog.models import OplogEntry, OplogSanitization
+    def sanitize(self, *fields):
+        self.client.force_login(MgrFactory())
+        response = self.client.post(
+            reverse("oplog:ajax_oplog_sanitize", args=[self.oplog_entry.oplog_id_id]),
+            {"fields": json.dumps([{"name": field} for field in fields])},
+        )
+        self.assertEqual(response.json()["result"], "success")
 
-        OplogEntry.objects.filter(pk=self.oplog_entry.pk).update(start_date=None, end_date=None)
-        OplogSanitization.objects.create(oplog_id=self.oplog_entry.oplog_id_id, fields=["start_date", "end_date"])
+    def deliver_event(self, uri):
+        response = self.client.post(uri, content_type="application/json", data=self.sample_data,
+                                    HTTP_HASURA_ACTION_SECRET=ACTION_SECRET)
+        self.assertEqual(response.status_code, 200)
+        self.oplog_entry.refresh_from_db()
+
+    def test_delayed_callbacks_clean_persisted_and_published_rich_text(self):
+        row = type(self.oplog_entry).objects.filter(pk=self.oplog_entry.pk)
         for uri in (self.create_uri, self.update_uri):
             with self.subTest(uri=uri):
-                response = self.client.post(uri, content_type="application/json", data=self.sample_data,
-                                            HTTP_HASURA_ACTION_SECRET=ACTION_SECRET)
-                self.assertEqual(response.status_code, 200)
-                self.oplog_entry.refresh_from_db()
+                dirty = '<p onclick="unsafe()">Keep this paragraph</p>'
+                row.update(description=dirty, comments=dirty)
+                self.sanitize("start_date")
+                with patch("ghostwriter.oplog.signals.get_channel_layer") as layer:
+                    send = layer.return_value.group_send = AsyncMock()
+                    self.deliver_event(uri)
+                published = json.loads(send.await_args.args[1]["text"])["data"]
+                for field in ("description", "comments"):
+                    self.assertEqual(getattr(self.oplog_entry, field), "<p>Keep this paragraph</p>")
+                    self.assertEqual(published[field], getattr(self.oplog_entry, field))
                 self.assertIsNone(self.oplog_entry.start_date)
-                self.assertIsNone(self.oplog_entry.end_date)
+
+    def test_command_only_sanitization_keeps_missing_date_defaults(self):
+        type(self.oplog_entry).objects.filter(pk=self.oplog_entry.pk).update(start_date=None, end_date=None)
+        self.sanitize("command")
+        self.deliver_event(self.create_uri)
+        self.assertIsNotNone(self.oplog_entry.start_date)
+        self.assertIsNotNone(self.oplog_entry.end_date)
+
+    def test_later_edits_preserve_only_dates_cleared_on_this_entry(self):
+        row = type(self.oplog_entry).objects.filter(pk=self.oplog_entry.pk)
+        row.update(end_date=None)
+        self.sanitize("start_date")
+        row.update(command="later Hasura edit")
+        self.deliver_event(self.update_uri)
+        self.assertIsNone(self.oplog_entry.start_date)
+        self.assertIsNotNone(self.oplog_entry.end_date)
+        self.sanitize("end_date")
+        self.oplog_entry.refresh_from_db()
+        self.oplog_entry.command = "later Django edit"
+        self.oplog_entry.save()
+        self.oplog_entry.refresh_from_db()
+        self.assertIsNone(self.oplog_entry.start_date)
+        self.assertIsNone(self.oplog_entry.end_date)
+
+        # Two writes can arrive before either webhook. Restoring a date ends its
+        # cleared status even if a later write makes it missing again.
+        row.update(start_date=timezone.now())
+        row.update(start_date=None)
+        self.deliver_event(self.update_uri)
+        self.assertIsNotNone(self.oplog_entry.start_date)
+        self.assertIsNone(self.oplog_entry.end_date)
+
+    def test_database_delete_removes_private_date_state(self):
+        from ghostwriter.oplog.models import OplogEntryClearedDate
+
+        self.sanitize("start_date")
+        state = OplogEntryClearedDate.objects.filter(entry_id=self.oplog_entry.pk)
+        self.assertTrue(state.exists())
+        # Hasura deletes do not invoke Django's related-object collector.
+        with connection.cursor() as cursor:
+            cursor.execute("DELETE FROM oplog_oplogentry WHERE id = %s", [self.oplog_entry.pk])
+        self.assertFalse(state.exists())
 
     def test_graphql_oplogentry_delete_event(self):
         response = self.client.post(

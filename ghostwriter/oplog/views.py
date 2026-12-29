@@ -47,6 +47,7 @@ from ghostwriter.oplog.forms import OplogEntryForm, OplogEvidenceForm, OplogForm
 from ghostwriter.oplog.models import (
     Oplog,
     OplogEntry,
+    OplogEntryClearedDate,
     OplogEntryEvidence,
     OplogEntryRecording,
     OplogSanitization,
@@ -223,7 +224,6 @@ class OplogSanitize(RoleBasedAccessControlMixin, SingleObjectMixin, View):
 
         # Allows a recordings-only sanitization that doesn't require any field selections, since recordings are handled separately
         if fields or sanitize_recordings:
-            entries = list(obj.entries.all())
             logger.info(
                 "Sanitizing log entries for %s %s by request of %s",
                 obj.__class__.__name__,
@@ -236,6 +236,7 @@ class OplogSanitize(RoleBasedAccessControlMixin, SingleObjectMixin, View):
             }
             try:
                 with transaction.atomic():
+                    entries = list(obj.entries.select_for_update().order_by("pk"))
                     for entry in entries:
                         # Only process fields if non-recording fields were selected; otherwise skip directly to recording sanitization
                         if fields:
@@ -273,6 +274,14 @@ class OplogSanitize(RoleBasedAccessControlMixin, SingleObjectMixin, View):
                     if bulk_update_fields:
                         OplogEntry.objects.bulk_update(
                             entries, bulk_update_fields, batch_size=100
+                        )
+
+                    cleared_dates = self.nullable_date_fields.intersection(fields)
+                    if cleared_dates:
+                        OplogEntryClearedDate.objects.bulk_create(
+                            (OplogEntryClearedDate(entry_id=entry.pk, field=field)
+                             for entry in entries for field in cleared_dates),
+                            batch_size=500, ignore_conflicts=True,
                         )
 
                     # Use PostgreSQL's clock after the entry writes so the audit
