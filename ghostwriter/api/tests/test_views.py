@@ -3648,6 +3648,20 @@ class GraphqlOplogEntryEventTests(TestCase):
         )
         self.assertEqual(response.status_code, 200)
 
+    def test_delayed_entry_events_preserve_dates_cleared_by_sanitization(self):
+        from ghostwriter.oplog.models import OplogEntry, OplogSanitization
+
+        OplogEntry.objects.filter(pk=self.oplog_entry.pk).update(start_date=None, end_date=None)
+        OplogSanitization.objects.create(oplog_id=self.oplog_entry.oplog_id_id, fields=["start_date", "end_date"])
+        for uri in (self.create_uri, self.update_uri):
+            with self.subTest(uri=uri):
+                response = self.client.post(uri, content_type="application/json", data=self.sample_data,
+                                            HTTP_HASURA_ACTION_SECRET=ACTION_SECRET)
+                self.assertEqual(response.status_code, 200)
+                self.oplog_entry.refresh_from_db()
+                self.assertIsNone(self.oplog_entry.start_date)
+                self.assertIsNone(self.oplog_entry.end_date)
+
     def test_graphql_oplogentry_delete_event(self):
         response = self.client.post(
             self.delete_uri,
