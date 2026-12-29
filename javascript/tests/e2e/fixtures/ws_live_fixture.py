@@ -59,6 +59,21 @@ def fixture(action, name, cookie=None):
                                {"fields": json.dumps([{"name": "start_date"}])}, HTTP_HOST="localhost")
         assert response.json()["result"] == "success", response.content
         assert not log.entries.filter(start_date__isnull=False).exists()
+    if action == "deliver-edited-entry":
+        entry = OplogEntry.objects.get(oplog_id__project__codename=name)
+        row = OplogEntry.objects.filter(pk=entry.pk)
+        row.update(description='<p onclick="unsafe()">Reviewed description</p>',
+                   comments='<p onclick="unsafe()">Reviewed comment</p>')
+        fixture("sanitize-dates", name)
+        row.update(operator_name="Callback verified")
+        response = SessionClient().post(
+            reverse("api:graphql_oplogentry_update_event"),
+            data={"event": {"data": {"old": {}, "new": {"id": entry.pk}}}},
+            content_type="application/json", HTTP_HOST="localhost",
+            HTTP_HASURA_ACTION_SECRET=settings.HASURA_ACTION_SECRET,
+        )
+        assert response.status_code == 200
+        return row.values("start_date", "description", "comments").get()
     if action == "delete-newest":
         OplogEntry.objects.filter(oplog_id__project__codename=name).latest("pk").delete()
     if action == "move-page-boundary":
