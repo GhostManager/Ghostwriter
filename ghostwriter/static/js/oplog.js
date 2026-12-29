@@ -71,7 +71,6 @@ $(document).ready(function () {
     let errorDisplayed = false;
     let retryDelay = 5000;
     let nextPageOffset = 0;
-    const pagedEntryIds = new Set();
     let pendingOperation = null;
     let displayedFilter = $searchInput.val();
     let accessEnded = false;
@@ -1150,7 +1149,6 @@ $(document).ready(function () {
             pendingSelectionId = selectionToRestore;
             requestedDetailId = null;
             nextPageOffset = 0;
-            pagedEntryIds.clear();
             displayedFilter = new_filter;
             $tableBody.find('tr').remove();
             entryDataStore = {};
@@ -1168,6 +1166,7 @@ $(document).ready(function () {
             action: 'sync',
             oplog_id: oplog_id,
             offset: new_offset,
+            use_cursor: true,
             filter: new_filter,
         }));
     }
@@ -1200,7 +1199,6 @@ $(document).ready(function () {
                 nextPageOffset += entries.length;
                 if (entries.length !== 0) {
                     entries.forEach(entry => {
-                        pagedEntryIds.add(entry.id);
                         // A live update may already have rendered a newer copy during sync.
                         if (!document.getElementById(`entry-${entry.id}`)) {
                             $tableBody.append(generateRow(entry));
@@ -1306,7 +1304,6 @@ $(document).ready(function () {
                 });
             } else if (message.action === 'delete') {
                 let id = message.data;
-                if (pagedEntryIds.delete(id)) nextPageOffset--;
                 let $row = $(`#entry-${id}`);
                 if ($row.length) {
                     $row.fadeOut(300, function () {
