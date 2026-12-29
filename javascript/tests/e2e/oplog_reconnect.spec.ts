@@ -206,6 +206,7 @@ test("oplog reconnect handles assignment revocation on the local stack", async (
 
 test("reconnect restores a paginated deep link and then the user's latest selection", async ({ page }) => {
     const url = "http://oplog.test/oplog/17/entries?entry=42";
+    const fallbackConnections: number[] = [];
     await page.route(url, route => route.fulfill({
         contentType: "text/html",
         body: `<div class="oplog-split-container" data-oplog-id="17" data-evidence-upload-base-url="/entry/"></div>
@@ -220,7 +221,12 @@ test("reconnect restores a paginated deep link and then the user's latest select
         const connection = sockets.length;
         socket.onMessage(message => {
             const request = JSON.parse(message.toString());
-            const id = [41, 42][request.offset];
+            if (request.action === "fetch_entry") {
+                fallbackConnections.push(connection);
+                socket.send(JSON.stringify({action: "entry_unavailable", oplogEntryId: request.oplogEntryId}));
+                return;
+            }
+            const id = (connection >= 4 ? [42] : [41, 42])[request.offset];
             const data = id ? [{ id, operator_name: `Entry ${id}, connection ${connection}` }] : [];
             socket.send(JSON.stringify({ ...request, data }));
         });
@@ -247,4 +253,15 @@ test("reconnect restores a paginated deep link and then the user's latest select
     await page.clock.fastForward(10000);
     await expect(detail).toHaveText("Entry 41, connection 3");
     await expect(page.locator("#entry-41")).toHaveAttribute("aria-selected", "true");
+    // Entry 41 disappears while offline. Later reconnects must not scan for it again.
+    await sockets[2].close({ code: 1011 });
+    await expect(page.locator("#connectionStatus")).toHaveText("Disconnected");
+    await page.clock.fastForward(20000);
+    await expect.poll(() => fallbackConnections).toEqual([4]);
+    await expect(page.locator("#entry-42")).toBeVisible();
+    await sockets[3].close({ code: 1011 });
+    await expect(page.locator("#connectionStatus")).toHaveText("Disconnected");
+    await page.clock.fastForward(30000);
+    await expect(page.locator("#entry-42")).toContainText("connection 5");
+    expect(fallbackConnections).toEqual([4]);
 });

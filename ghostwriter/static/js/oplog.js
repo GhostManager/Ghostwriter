@@ -1287,6 +1287,10 @@ $(document).ready(function () {
                     $newRow.fadeIn(400);
                 }
                 updatePlaceholder();
+            } else if (message.action === 'entry_unavailable') {
+                if (message.oplogEntryId !== requestedDetailId) return;
+                requestedDetailId = null;
+                displayToastTop({ type: 'info', title: 'Entry unavailable', string: 'The selected log entry is no longer available.' });
             } else if (message.action === 'fetch_entry') {
                 // Deep-link: entry fetched for detail pane display.
                 // The entry is not in the paginated DOM table, so we can only show
