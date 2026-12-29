@@ -1248,7 +1248,6 @@ class OplogRecordingUpload(RoleBasedAccessControlMixin, View):
         )
 
     def post(self, request, *args, **kwargs):
-        entry = self.get_entry()
         recording_file = request.FILES.get("recording_file")
         if not recording_file:
             return JsonResponse(
@@ -1277,31 +1276,34 @@ class OplogRecordingUpload(RoleBasedAccessControlMixin, View):
                     {"result": "error", "message": error_message}, status=error_status
                 )
 
-        # Update an existing recording in place when possible so a failed replacement
-        # does not delete the current attachment before the new file is safely saved.
-        try:
-            recording = entry.recording
-        except OplogEntryRecording.DoesNotExist:
-            recording = OplogEntryRecording(oplog_entry=entry)
-
-        old_recording_name = ""
-        old_recording_storage = None
-        if recording.pk and recording.recording_file:
-            # Keep a handle to the previous file and only delete it after the new save
-            # commits successfully. This avoids data loss on transient upload failures.
-            old_recording_name = recording.recording_file.name
-            old_recording_storage = recording.recording_file.storage
-
         # Extract searchable text from a bounded prefix of the cast file before saving.
         # The upload itself is still stored in full; only the search-text extraction is capped.
         file_content = recording_file.read(get_cast_parse_input_bytes() + 1)
         recording_file.seek(0)
         recording_text, text_warning = extract_cast_text(file_content)
 
-        recording.uploaded_by = request.user
-        recording.recording_file = recording_file
-        recording.recording_text = recording_text
         with transaction.atomic():
+            entry = get_object_or_404(OplogEntry.objects.select_for_update(), pk=self.kwargs["pk"])
+            if not entry.user_can_edit(request.user):
+                return self.handle_no_permission()
+            # Update an existing recording in place when possible so a failed replacement
+            # does not delete the current attachment before the new file is safely saved.
+            try:
+                recording = entry.recording
+            except OplogEntryRecording.DoesNotExist:
+                recording = OplogEntryRecording(oplog_entry=entry)
+
+            old_recording_name = ""
+            old_recording_storage = None
+            if recording.pk and recording.recording_file:
+                # Keep a handle to the previous file and only delete it after the new save
+                # commits successfully. This avoids data loss on transient upload failures.
+                old_recording_name = recording.recording_file.name
+                old_recording_storage = recording.recording_file.storage
+
+            recording.uploaded_by = request.user
+            recording.recording_file = recording_file
+            recording.recording_text = recording_text
             recording.save()
             if (
                 old_recording_name
@@ -1341,8 +1343,11 @@ class OplogRecordingDelete(RoleBasedAccessControlMixin, View):
             status=403,
         )
 
+    @transaction.atomic
     def post(self, request, *args, **kwargs):
-        entry = self.get_entry()
+        entry = get_object_or_404(OplogEntry.objects.select_for_update(), pk=self.kwargs["pk"])
+        if not entry.user_can_edit(request.user):
+            return self.handle_no_permission()
         try:
             entry.recording.delete()
             logger.info(
