@@ -312,6 +312,16 @@ class OplogEntry(models.Model):
         super().clean(*args, **kwargs)
 
 
+class OplogEntryClearedDate(models.Model):
+    """A date deliberately left empty by sanitization on one entry."""
+
+    entry = models.ForeignKey(OplogEntry, related_name="+", on_delete=models.CASCADE)
+    field = models.CharField(max_length=10, choices=[("start_date", "Start date"), ("end_date", "End date")])
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["entry", "field"], name="oplog_unique_cleared_date")]
+
+
 class OplogEntryEvidence(models.Model):
     """Links an :model:`oplog.OplogEntry` to a :model:`reporting.Evidence` file."""
 

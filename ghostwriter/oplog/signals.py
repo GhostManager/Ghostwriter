@@ -20,6 +20,7 @@ from ghostwriter.modules.custom_serializers import OplogEntrySerializer
 from ghostwriter.oplog.models import (
     Oplog,
     OplogEntry,
+    OplogEntryClearedDate,
     OplogEntryEvidence,
     OplogEntryRecording,
 )
@@ -34,10 +35,12 @@ def oplog_pre_save(sender, instance, **kwargs):
     Set any missing ``start_date`` and ``end_date`` values for an entry for
     :model:`oplog.OplogEntry`.
     """
-    if not instance.start_date:
-        instance.start_date = timezone.now()
-    if not instance.end_date:
-        instance.end_date = timezone.now()
+    missing = {field for field in ("start_date", "end_date") if not getattr(instance, field)}
+    if missing and not instance._state.adding:
+        cleared = OplogEntryClearedDate.objects.filter(entry_id=instance.pk).values_list("field", flat=True)
+        missing.difference_update(cleared)
+    for field in missing:
+        setattr(instance, field, timezone.now())
 
     instance.clean()
 

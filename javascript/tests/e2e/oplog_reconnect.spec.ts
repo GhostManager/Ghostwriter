@@ -202,6 +202,29 @@ test.describe("live oplog edge cases", () => {
     test.skip(!process.env.GW_LIVE_WS, "Requires the local Compose stack");
     test.setTimeout(90_000);
 
+    test("a delayed callback publishes clean rich text and preserves a cleared date", async ({ page, baseURL }) => {
+        await withLiveOplog(page, baseURL!, async (url, action) => {
+            action("create-entry");
+            const broadcasts: { start_date: string; description: string; comments: string }[] = [];
+            page.on("websocket", socket => {
+                if (!socket.url().includes("/ws/oplog/")) return;
+                socket.on("framereceived", frame => {
+                    const message = JSON.parse(frame.payload.toString());
+                    if (message.action === "create" && message.data.operator_name === "Callback verified")
+                        broadcasts.push(message.data);
+                });
+            });
+            await page.goto(url);
+            await expect(page.locator("#oplogTableBody tr[data-entry-id]")).toHaveCount(1);
+            const clean = { description: "<p>Reviewed description</p>", comments: "<p>Reviewed comment</p>" };
+            expect(JSON.parse(action("deliver-edited-entry"))).toEqual({ ...clean, start_date: null });
+            await expect.poll(() => broadcasts.length).toBeGreaterThan(0);
+            for (const entry of broadcasts) expect(entry).toMatchObject({ ...clean, start_date: "" });
+            await expect(page.locator(".oplog-detail-operator")).toHaveText("Callback verified");
+            await expect(page.locator(".oplog-detail-date")).toHaveText("");
+        });
+    });
+
     test("date sanitization refreshes an active page boundary", async ({ page, baseURL }) => {
         await withLiveOplog(page, baseURL!, async (url, action) => {
             const { unseen } = JSON.parse(action("seed-pages"));

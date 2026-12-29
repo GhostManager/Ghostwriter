@@ -72,9 +72,7 @@ from ghostwriter.oplog.models import (
     OplogEntry,
     OplogEntryEvidence,
     OplogEntryRecording,
-    OplogSanitization,
 )
-from ghostwriter.oplog.signals import signal_oplog_entry
 from ghostwriter.oplog.utils import extract_cast_text, validate_cast_gzip_upload
 from ghostwriter.reporting.models import (
     Evidence,
@@ -2223,14 +2221,7 @@ class GraphqlOplogEntryCreateEvent(HasuraEventView):
     def post(self, request, *args, **kwargs):
         instance = OplogEntry.objects.select_for_update().order_by("pk").filter(pk=self.new_data["id"]).first()
         if instance is not None:
-            # Hasura also delivers database writes made by Django. Re-saving a sanitized
-            # row would run the date defaults and replace deliberately cleared dates.
-            if (instance.start_date is None or instance.end_date is None) and OplogSanitization.objects.filter(
-                oplog_id=instance.oplog_id_id, sanitized_at__gte=instance.updated_at
-            ).exists():
-                signal_oplog_entry(OplogEntry, instance)
-            else:
-                instance.save()
+            instance.save()
         return JsonResponse(self.data, status=self.status)
 
 
