@@ -228,10 +228,10 @@ class OplogEntryConsumer(AsyncWebsocketConsumer):
                     rank=SearchRank(vector, query),
                 )
                 .filter(search=query)
-                .order_by("-start_date")
+                .order_by("-start_date", "-pk")
             )
         else:
-            entries = entries.order_by("-start_date")
+            entries = entries.order_by("-start_date", "-pk")
         entries = entries[offset : offset + 100]
         return OplogEntrySerializer(entries, many=True).data
 
@@ -340,5 +340,7 @@ class OplogEntryConsumer(AsyncWebsocketConsumer):
             entry_id = int(json_data["oplogEntryId"])
             entry = await self.get_single_entry(entry_id, user, oplog_id)
             if entry is not None:
-                message = json.dumps({"action": "fetch_entry", "data": entry})
-                await self.send(text_data=message)
+                message = {"action": "fetch_entry", "data": entry}
+            else:
+                message = {"action": "entry_unavailable", "oplogEntryId": entry_id}
+            await self.send(text_data=json.dumps(message))

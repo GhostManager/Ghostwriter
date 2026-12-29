@@ -175,7 +175,9 @@ class OplogConsumerAccessTests(TransactionTestCase):
             async_to_sync(consumer.receive)(json.dumps({"action": action, "oplogEntryId": other_entry.pk}))
         self.assertEqual(OplogEntry.objects.filter(oplog_id=other_entry.oplog_id).count(), 1)
         self.assertTrue(OplogEntry.objects.filter(pk=other_entry.pk).exists())
-        consumer.send.assert_not_awaited()
+        consumer.send.assert_awaited_once()
+        self.assertEqual(json.loads(consumer.send.await_args.kwargs["text_data"]),
+                         {"action": "entry_unavailable", "oplogEntryId": other_entry.pk})
         local_entry = OplogEntryFactory(oplog_id=self.oplog)
         for action in ("create", "sync"):
             with self.subTest(action=action):
