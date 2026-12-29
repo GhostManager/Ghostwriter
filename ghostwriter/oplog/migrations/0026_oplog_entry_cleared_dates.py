@@ -13,7 +13,7 @@ class Migration(migrations.Migration):
             fields=[
                 ("id", models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name="ID")),
                 ("field", models.CharField(choices=[("start_date", "Start date"), ("end_date", "End date")], max_length=10)),
-                ("entry", models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name="+", to="oplog.oplogentry")),
+                ("entry", models.ForeignKey(on_delete=django.db.models.deletion.DO_NOTHING, related_name="+", to="oplog.oplogentry")),
             ],
             options={
                 "constraints": [models.UniqueConstraint(fields=["entry", "field"], name="oplog_unique_cleared_date")],

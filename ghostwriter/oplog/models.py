@@ -315,7 +315,8 @@ class OplogEntry(models.Model):
 class OplogEntryClearedDate(models.Model):
     """A date deliberately left empty by sanitization on one entry."""
 
-    entry = models.ForeignKey(OplogEntry, related_name="+", on_delete=models.CASCADE)
+    # The PostgreSQL delete trigger removes this row after the entry has been locked.
+    entry = models.ForeignKey(OplogEntry, related_name="+", on_delete=models.DO_NOTHING)
     field = models.CharField(max_length=10, choices=[("start_date", "Start date"), ("end_date", "End date")])
 
     class Meta:

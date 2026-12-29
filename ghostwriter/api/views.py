@@ -1838,6 +1838,7 @@ class GraphqlUploadOplogRecording(JwtRequiredMixin, HasuraActionView):
     allow_large_input = True
     required_inputs = ["oplogEntryId", "file_base64", "filename"]
 
+    @transaction.atomic
     def post(self, request, *args, **kwargs):
         if self.user_obj is None:
             return JsonResponse(
@@ -1862,7 +1863,7 @@ class GraphqlUploadOplogRecording(JwtRequiredMixin, HasuraActionView):
             )
 
         try:
-            entry = OplogEntry.objects.select_related("oplog_id__project").get(
+            entry = OplogEntry.objects.select_for_update(of=("self",)).select_related("oplog_id__project").get(
                 pk=form.cleaned_data["oplog_entry_id"]
             )
         except OplogEntry.DoesNotExist:
@@ -1879,16 +1880,6 @@ class GraphqlUploadOplogRecording(JwtRequiredMixin, HasuraActionView):
                     "Unauthorized access", "Unauthorized"
                 ),
                 status=401,
-            )
-
-        # Replace any existing recording
-        try:
-            entry.recording.delete()
-        except OplogEntryRecording.DoesNotExist:
-            logger.debug(
-                "Oplog entry %s has no existing recording to replace.",
-                entry.id,
-                exc_info=True,
             )
 
         # Extract searchable text from the cast file before saving
@@ -1916,6 +1907,16 @@ class GraphqlUploadOplogRecording(JwtRequiredMixin, HasuraActionView):
                     status=status,
                 )
         recording_text, text_warning = extract_cast_text(file_bytes)
+
+        # Replace any existing recording
+        try:
+            entry.recording.delete()
+        except OplogEntryRecording.DoesNotExist:
+            logger.debug(
+                "Oplog entry %s has no existing recording to replace.",
+                entry.id,
+                exc_info=True,
+            )
 
         recording = OplogEntryRecording(oplog_entry=entry, uploaded_by=self.user_obj)
         recording.recording_file = ContentFile(
