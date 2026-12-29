@@ -39,8 +39,10 @@ def oplog_pre_save(sender, instance, **kwargs):
     if missing and not instance._state.adding:
         cleared = OplogEntryClearedDate.objects.filter(entry_id=instance.pk).values_list("field", flat=True)
         missing.difference_update(cleared)
-    for field in missing:
-        setattr(instance, field, timezone.now())
+    if missing:
+        now = timezone.now()
+        for field in missing:
+            setattr(instance, field, now)
 
     instance.clean()
 
