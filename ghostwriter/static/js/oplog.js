@@ -1197,7 +1197,7 @@ $(document).ready(function () {
 
             if (message.action === 'resync') {
                 pendingOperation = null;
-                fetch(true);
+                fetch(true, selectedEntryId ?? pendingSelectionId ?? requestedDetailId);
                 return;
             }
             if (message.action === 'sync') {
