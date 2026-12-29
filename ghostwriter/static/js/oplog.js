@@ -70,6 +70,8 @@ $(document).ready(function () {
     let allEntriesFetched = false;
     let errorDisplayed = false;
     let retryDelay = 5000;
+    let nextPageOffset = 0;
+    const pagedEntryIds = new Set();
     let pendingOperation = null;
     let displayedFilter = $searchInput.val();
     let accessEnded = false;
@@ -1138,7 +1140,7 @@ $(document).ready(function () {
     function fetch(clear_existing, selectionToRestore = null) {
         if (!socketIsOpen()) return;
         const new_filter = $searchInput.val();
-        const new_offset = clear_existing ? 0 : $tableBody.find('> tr').length;
+        const new_offset = clear_existing ? 0 : nextPageOffset;
         if (pendingOperation !== null && pendingOperation.filter === new_filter && pendingOperation.offset === new_offset) return;
 
         pendingOperation = { filter: new_filter, offset: new_offset };
@@ -1147,6 +1149,8 @@ $(document).ready(function () {
         if (clear_existing) {
             pendingSelectionId = selectionToRestore;
             requestedDetailId = null;
+            nextPageOffset = 0;
+            pagedEntryIds.clear();
             displayedFilter = new_filter;
             $tableBody.find('tr').remove();
             entryDataStore = {};
@@ -1193,8 +1197,10 @@ $(document).ready(function () {
                 pendingOperation = null;
 
                 let entries = message.data;
+                nextPageOffset += entries.length;
                 if (entries.length !== 0) {
                     entries.forEach(entry => {
+                        pagedEntryIds.add(entry.id);
                         // A live update may already have rendered a newer copy during sync.
                         if (!document.getElementById(`entry-${entry.id}`)) {
                             $tableBody.append(generateRow(entry));
@@ -1296,6 +1302,7 @@ $(document).ready(function () {
                 });
             } else if (message.action === 'delete') {
                 let id = message.data;
+                if (pagedEntryIds.delete(id)) nextPageOffset--;
                 let $row = $(`#entry-${id}`);
                 if ($row.length) {
                     $row.fadeOut(300, function () {

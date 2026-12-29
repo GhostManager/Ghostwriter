@@ -228,10 +228,10 @@ class OplogEntryConsumer(AsyncWebsocketConsumer):
                     rank=SearchRank(vector, query),
                 )
                 .filter(search=query)
-                .order_by("-start_date")
+                .order_by("-start_date", "-pk")
             )
         else:
-            entries = entries.order_by("-start_date")
+            entries = entries.order_by("-start_date", "-pk")
         entries = entries[offset : offset + 100]
         return OplogEntrySerializer(entries, many=True).data
 

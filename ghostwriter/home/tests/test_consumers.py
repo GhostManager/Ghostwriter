@@ -75,6 +75,24 @@ class UserConsumerAccessTests(TransactionTestCase):
                 join.assert_not_awaited()
 
     @override_settings(CHANNEL_LAYERS={"default": {"BACKEND": "channels.layers.InMemoryChannelLayer"}})
+    async def test_long_username_receives_personal_notification(self):
+        self.user.username = "é" * 47
+        await self.user.asave()
+        await self.async_client.aforce_login(self.user)
+        session = await self.async_client.asession()
+        key = self.user.get_clean_username()
+        cookie = f"{settings.SESSION_COOKIE_NAME}={session.session_key}".encode()
+        socket = ApplicationCommunicator(AuthMiddlewareStack(URLRouter(websocket_urlpatterns)), {
+            "type": "websocket", "path": f"/ws/users/{key}/", "headers": [(b"cookie", cookie)],
+        })
+        await socket.send_input({"type": "websocket.connect"})
+        self.assertEqual((await socket.receive_output())["type"], "websocket.accept")
+        await get_channel_layer().group_send(f"notify_{key}", {"type": "message", "message": "personal"})
+        self.assertEqual(json.loads((await socket.receive_output())["text"]), {"message": "personal"})
+        await socket.send_input({"type": "websocket.disconnect", "code": 1000})
+        await socket.wait()
+
+    @override_settings(CHANNEL_LAYERS={"default": {"BACKEND": "channels.layers.InMemoryChannelLayer"}})
     async def test_notifications_are_server_only_and_stop_after_logout(self):
         async def subscribe(client, user):
             await client.aforce_login(user)

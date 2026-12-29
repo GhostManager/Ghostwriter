@@ -1103,7 +1103,7 @@ def test_aws_keys(user):
 
     # Send a message to the requesting user
     async_to_sync(channel_layer.group_send)(
-        "notify_{}".format(user),
+        f"notify_{user.get_clean_username()}",
         {
             "type": "message",
             "message": {
@@ -1163,7 +1163,7 @@ def test_digital_ocean(user):
 
     # Send a message to the requesting user
     async_to_sync(channel_layer.group_send)(
-        "notify_{}".format(user),
+        f"notify_{user.get_clean_username()}",
         {
             "type": "message",
             "message": {
@@ -1233,7 +1233,7 @@ def test_namecheap(user):
 
     # Send a message to the requesting user
     async_to_sync(channel_layer.group_send)(
-        "notify_{}".format(user),
+        f"notify_{user.get_clean_username()}",
         {
             "type": "message",
             "message": {
@@ -1273,7 +1273,7 @@ def test_slack_webhook(user):
 
     # Send a message to the requesting user
     async_to_sync(channel_layer.group_send)(
-        "notify_{}".format(user),
+        f"notify_{user.get_clean_username()}",
         {
             "type": "message",
             "message": {
@@ -1331,7 +1331,7 @@ def test_virustotal(user):
 
     # Send a message to the requesting user
     async_to_sync(channel_layer.group_send)(
-        "notify_{}".format(user),
+        f"notify_{user.get_clean_username()}",
         {
             "type": "message",
             "message": {
