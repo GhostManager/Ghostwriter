@@ -88,7 +88,8 @@ $(document).ready(function () {
     // Deep-link support: read ?entry=<id>#entry-<id> from the URL
     const urlParams = new URLSearchParams(window.location.search);
     const deepLinkEntryId = parseInt(urlParams.get('entry') || '0') || null;
-    let deepLinkResolved = false;
+    let pendingSelectionId = deepLinkEntryId;
+    let requestedDetailId = null;
 
     // Store all entry data keyed by ID
     let entryDataStore = {};
@@ -693,6 +694,8 @@ $(document).ready(function () {
     function selectEntry(entryId) {
         let safeId = sanitizeEntryId(entryId);
         if (safeId === null) return;
+        pendingSelectionId = null;
+        requestedDetailId = null;
         selectedEntryId = safeId;
         $tableBody.find('tr').removeClass('oplog-entry-selected').attr('aria-selected', 'false');
         $(`#entry-${safeId}`).addClass('oplog-entry-selected').attr('aria-selected', 'true');
@@ -710,6 +713,8 @@ $(document).ready(function () {
 
     function deselectEntry() {
         if (modalShield) return;
+        pendingSelectionId = null;
+        requestedDetailId = null;
         if (selectedEntryId !== null) {
             $tableBody.find('tr').removeClass('oplog-entry-selected').attr('aria-selected', 'false');
             selectedEntryId = null;
@@ -1130,7 +1135,7 @@ $(document).ready(function () {
     };
 
     // --- WebSocket ---
-    function fetch(clear_existing) {
+    function fetch(clear_existing, selectionToRestore = null) {
         if (!socketIsOpen()) return;
         const new_filter = $searchInput.val();
         const new_offset = clear_existing ? 0 : $tableBody.find('> tr').length;
@@ -1140,6 +1145,8 @@ $(document).ready(function () {
         allEntriesFetched = false;
 
         if (clear_existing) {
+            pendingSelectionId = selectionToRestore;
+            requestedDetailId = null;
             displayedFilter = new_filter;
             $tableBody.find('tr').remove();
             entryDataStore = {};
@@ -1175,7 +1182,7 @@ $(document).ready(function () {
             $connectionStatus.removeClass('disconnected').addClass('connected');
             errorDisplayed = false;
             $oplogTableLoading.show();
-            fetch(true);
+            fetch(true, selectedEntryId ?? pendingSelectionId ?? requestedDetailId);
         };
 
         socket.onmessage = function (e) {
@@ -1202,23 +1209,21 @@ $(document).ready(function () {
                 $table.trigger('updateAll');
                 $table.trigger('updateCache');
 
-                // Deep-link: scroll to and select the target entry if it's now loaded
-                if (deepLinkEntryId && !deepLinkResolved) {
-                    if (entryDataStore[deepLinkEntryId]) {
-                        // Entry arrived in this page — select and scroll
-                        deepLinkResolved = true;
-                        selectEntry(deepLinkEntryId);
-                        scrollToEntry(deepLinkEntryId);
+                // Restore from fresh socket data, including selections beyond the first page.
+                if (pendingSelectionId) {
+                    const target = pendingSelectionId;
+                    if (entryDataStore[target]) {
+                        selectEntry(target);
+                        scrollToEntry(target);
                     } else if (allEntriesFetched) {
-                        // All pages exhausted and entry still not found — fall back to detail-pane display
-                        deepLinkResolved = true;
-                        socket.send(JSON.stringify({ action: 'fetch_entry', oplogEntryId: deepLinkEntryId }));
+                        pendingSelectionId = null;
+                        requestedDetailId = target;
+                        socket.send(JSON.stringify({ action: 'fetch_entry', oplogEntryId: target }));
                     } else {
-                        // Entry not yet in this page — load the next page and keep checking
                         fetch(false);
                     }
                 } else if (
-                    !deepLinkEntryId &&
+                    !requestedDetailId && !deepLinkEntryId &&
                     !selectedEntryId &&
                     $tableBody.find('tr').length > 0 &&
                     window.matchMedia('(min-width: 721px)').matches
@@ -1281,6 +1286,7 @@ $(document).ready(function () {
                 // The entry is not in the paginated DOM table, so we can only show
                 // it in the detail pane. Show a toast so the user knows it loaded.
                 let entry = message.data;
+                if (entry.id !== requestedDetailId) return;
                 entryDataStore[entry.id] = entry;
                 selectEntry(entry.id);
                 displayToastTop({

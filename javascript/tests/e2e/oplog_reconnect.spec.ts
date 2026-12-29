@@ -199,3 +199,48 @@ test("oplog reconnect handles assignment revocation on the local stack", async (
     test.setTimeout(90_000);
     await verifyRevokedReconnect(page, baseURL!, "oplog");
 });
+
+test("reconnect restores a paginated deep link and then the user's latest selection", async ({ page }) => {
+    const url = "http://oplog.test/oplog/17/entries?entry=42";
+    await page.route(url, route => route.fulfill({
+        contentType: "text/html",
+        body: `<div class="oplog-split-container" data-oplog-id="17" data-evidence-upload-base-url="/entry/"></div>
+            <script type="application/json" id="oplog_entry_extra_fields_spec">[]</script>
+            <div id="connectionStatus"></div><input id="searchInput"><div id="checkboxList" hidden></div>
+            <table><tbody id="oplogTableBody"></tbody></table><div id="oplogDetailContent"></div><div id="edit-modal"></div>`,
+    }));
+    await page.route("**/evidence/list", route => route.fulfill({ json: { result: "success", evidence: [] } }));
+    const sockets: WebSocketRoute[] = [];
+    await page.routeWebSocket("ws://oplog.test/ws/oplog/17/entries", socket => {
+        sockets.push(socket);
+        const connection = sockets.length;
+        socket.onMessage(message => {
+            const request = JSON.parse(message.toString());
+            const id = [41, 42][request.offset];
+            const data = id ? [{ id, operator_name: `Entry ${id}, connection ${connection}` }] : [];
+            socket.send(JSON.stringify({ ...request, data }));
+        });
+    });
+    await page.goto(url + "#entry-42");
+    await page.clock.install();
+    await page.addScriptTag({ content: 'const protocol = "ws://"; function jsEscape(v) { return String(v ?? ""); } function displayToastTop() {}' });
+    for (const name of ["jquery-3.6.1.min.js", "../vendor/bootstrap/5.3.8/js/bootstrap.bundle.min.js", "jquery.tablesorter.js", "oplog.js"]) {
+        await page.addScriptTag({ path: scriptPath(name) });
+    }
+
+    const detail = page.locator("#oplogDetailContent .oplog-detail-operator");
+    await expect(detail).toHaveText("Entry 42, connection 1");
+    await sockets[0].close({ code: 1011 });
+    await expect(page.locator("#connectionStatus")).toHaveText("Disconnected");
+    await page.clock.fastForward(5000);
+    await expect(detail).toHaveText("Entry 42, connection 2");
+    await expect(page.locator("#entry-42")).toHaveAttribute("aria-selected", "true");
+
+    await page.locator("#entry-41").click();
+    await expect(detail).toHaveText("Entry 41, connection 2");
+    await sockets[1].close({ code: 1011 });
+    await expect(page.locator("#connectionStatus")).toHaveText("Disconnected");
+    await page.clock.fastForward(10000);
+    await expect(detail).toHaveText("Entry 41, connection 3");
+    await expect(page.locator("#entry-41")).toHaveAttribute("aria-selected", "true");
+});
