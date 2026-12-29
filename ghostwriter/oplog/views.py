@@ -32,6 +32,8 @@ from django.views.generic.detail import DetailView, SingleObjectMixin
 from django.views.generic.edit import CreateView, DeleteView, UpdateView, View
 
 # 3rd Party Libraries
+from asgiref.sync import async_to_sync
+from channels.layers import get_channel_layer
 from tablib import Dataset
 
 # Ghostwriter Libraries
@@ -288,6 +290,10 @@ class OplogSanitize(RoleBasedAccessControlMixin, SingleObjectMixin, View):
                         or self.request.user.username,
                         fields=fields,
                     )
+                    # bulk_update bypasses the per-entry WebSocket signals.
+                    transaction.on_commit(lambda: async_to_sync(get_channel_layer().group_send)(
+                        str(obj.pk), {"type": "send_oplog_entry", "text": json.dumps({"action": "resync"})}
+                    ), robust=True)
                     data["sanitization"] = {
                         "sanitized_at": sanitization.sanitized_at.isoformat(),
                         "sanitized_by_name": sanitization.sanitized_by_name,

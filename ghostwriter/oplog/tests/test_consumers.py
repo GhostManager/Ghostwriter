@@ -81,6 +81,26 @@ class OplogConsumerAccessTests(TransactionTestCase):
         self.assertEqual(second, [rows[0].pk, dated.pk, first[-1]])
         self.assertEqual(sync(103), [])
 
+    def test_continuation_uses_the_boundary_returned_with_its_request(self):
+        rows = OplogEntry.objects.bulk_create([OplogEntry(oplog_id=self.oplog) for _ in range(102)])
+        consumer = self.authenticated_consumer()
+
+        def sync(request_id, offset=0, cursor=None):
+            async_to_sync(consumer.receive)(json.dumps({
+                "action": "sync", "oplog_id": self.oplog.pk, "request_id": request_id,
+                "offset": offset, "cursor": cursor,
+            }))
+            response = json.loads(consumer.send.await_args.kwargs["text_data"])
+            self.assertEqual(response["request_id"], request_id)
+            return response
+
+        first = sync(1)
+        rows[-1].delete()
+        newer = sync(2)
+        self.assertNotEqual(first["next_cursor"], newer["next_cursor"])
+        continued = sync(3, 100, first["next_cursor"])
+        self.assertEqual([row["id"] for row in continued["data"]], [rows[1].pk, rows[0].pk])
+
     def test_whitespace_only_sync_returns_all_entries_and_keeps_socket_usable(self):
         entry = OplogEntryFactory(oplog_id=self.oplog)
         consumer = self.authenticated_consumer()
