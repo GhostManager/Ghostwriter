@@ -73,3 +73,24 @@ export async function verifyRevokedReconnect(page: Page, baseURL: string, kind: 
         fixture("cleanup", name, cookie);
     }
 }
+
+export async function verifyEditedPageBoundary(page: Page, baseURL: string) {
+    const name = "ws-page-" + randomUUID();
+    const { path, cookieName, cookie } = JSON.parse(fixture("setup-oplog", name));
+    try {
+        const { unseen, boundary } = JSON.parse(fixture("seed-pages", name));
+        await page.context().addCookies([{ name: cookieName, value: cookie, url: baseURL }]);
+        await page.goto(new URL(path, baseURL).href);
+        const rows = page.locator("#oplogTableBody tr[data-entry-id]");
+        await expect(rows).toHaveCount(100);
+        await expect(page.locator(`#entry-${unseen}`)).toHaveCount(0);
+        fixture("move-page-boundary", name);
+        await expect(page.locator(`#entry-${boundary}`)).toContainText("Moved boundary");
+        await page.locator("#oplogListScroll").evaluate(element => { element.scrollTop = element.scrollHeight; });
+        await expect(page.locator(`#entry-${unseen}`)).toHaveCount(1);
+        await expect(rows).toHaveCount(101);
+    } finally {
+        await page.close();
+        fixture("cleanup", name, cookie);
+    }
+}

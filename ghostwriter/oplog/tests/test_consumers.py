@@ -62,6 +62,25 @@ class OplogConsumerAccessTests(TransactionTestCase):
         consumer.send = AsyncMock()
         return consumer
 
+    def test_cursor_survives_a_moved_null_date_boundary(self):
+        # PostgreSQL places all 101 NULL dates before the dated row.
+        rows = OplogEntry.objects.bulk_create([OplogEntry(oplog_id=self.oplog) for _ in range(101)])
+        dated = OplogEntryFactory(oplog_id=self.oplog)
+        consumer = self.authenticated_consumer()
+
+        def sync(offset):
+            async_to_sync(consumer.receive)(json.dumps({
+                "action": "sync", "oplog_id": self.oplog.pk, "offset": offset, "use_cursor": True,
+            }))
+            return [row["id"] for row in json.loads(consumer.send.await_args.kwargs["text_data"])["data"]]
+
+        first = sync(0)
+        self.assertEqual(first, [row.pk for row in reversed(rows[1:])])
+        OplogEntry.objects.filter(pk=first[-1]).update(start_date=dated.start_date)
+        second = sync(100)
+        self.assertEqual(second, [rows[0].pk, dated.pk, first[-1]])
+        self.assertEqual(sync(103), [])
+
     def test_whitespace_only_sync_returns_all_entries_and_keeps_socket_usable(self):
         entry = OplogEntryFactory(oplog_id=self.oplog)
         consumer = self.authenticated_consumer()

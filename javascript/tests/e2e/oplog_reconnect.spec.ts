@@ -1,4 +1,4 @@
-import { verifyRevokedReconnect } from "./fixtures/ws_live";
+import { verifyEditedPageBoundary, verifyRevokedReconnect } from "./fixtures/ws_live";
 import { expect, test, type WebSocketRoute } from "@playwright/test";
 import { fileURLToPath } from "node:url";
 
@@ -197,6 +197,12 @@ test("oplog mutations require an open socket and recover after reconnect", async
     expect(actions).toHaveLength(7);
 });
 
+
+test("pagination keeps the next entry when the previous page boundary moves", async ({ page, baseURL }) => {
+    test.skip(!process.env.GW_LIVE_WS, "Requires the local Compose stack");
+    test.setTimeout(90_000);
+    await verifyEditedPageBoundary(page, baseURL!);
+});
 
 test("oplog reconnect handles assignment revocation on the local stack", async ({ page, baseURL }) => {
     test.skip(!process.env.GW_LIVE_WS, "Requires the local Compose stack");
