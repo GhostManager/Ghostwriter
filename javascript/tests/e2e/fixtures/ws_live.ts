@@ -74,23 +74,46 @@ export async function verifyRevokedReconnect(page: Page, baseURL: string, kind: 
     }
 }
 
-export async function verifyEditedPageBoundary(page: Page, baseURL: string) {
+export async function withLiveOplog(page: Page, baseURL: string, run: (
+    url: string, action: (name: string) => string
+) => Promise<void>) {
     const name = "ws-page-" + randomUUID();
     const { path, cookieName, cookie } = JSON.parse(fixture("setup-oplog", name));
     try {
-        const { unseen, boundary } = JSON.parse(fixture("seed-pages", name));
         await page.context().addCookies([{ name: cookieName, value: cookie, url: baseURL }]);
-        await page.goto(new URL(path, baseURL).href);
-        const rows = page.locator("#oplogTableBody tr[data-entry-id]");
-        await expect(rows).toHaveCount(100);
-        await expect(page.locator(`#entry-${unseen}`)).toHaveCount(0);
-        fixture("move-page-boundary", name);
-        await expect(page.locator(`#entry-${boundary}`)).toContainText("Moved boundary");
-        await page.locator("#oplogListScroll").evaluate(element => { element.scrollTop = element.scrollHeight; });
-        await expect(page.locator(`#entry-${unseen}`)).toHaveCount(1);
-        await expect(rows).toHaveCount(101);
+        // Hasura can echo bulk fixture inserts long after setup. Exercise the page as if
+        // those historical notifications arrived before the browser connected.
+        await page.addInitScript((fixtureName) => {
+            window.WebSocket = class extends WebSocket {
+                constructor(url: string | URL, protocols?: string | string[]) {
+                    super(url, protocols);
+                    if (!this.url.includes("/ws/oplog/")) return;
+                    this.addEventListener("message", event => {
+                        const message = JSON.parse(event.data);
+                        if (event.isTrusted && message.action === "create" && message.data.operator_name === fixtureName)
+                            event.stopImmediatePropagation();
+                    });
+                }
+            };
+        }, name);
+        await run(new URL(path, baseURL).href, action => fixture(action, name));
     } finally {
         await page.close();
         fixture("cleanup", name, cookie);
     }
+}
+
+export async function verifyEditedPageBoundary(page: Page, baseURL: string) {
+    await withLiveOplog(page, baseURL, async (url, action) => {
+        const { unseen, boundary } = JSON.parse(action("seed-pages"));
+        await page.goto(url);
+        const rows = page.locator("#oplogTableBody tr[data-entry-id]");
+        await expect(rows).toHaveCount(100, { timeout: 20_000 });
+        await expect(page.locator(`#entry-${unseen}`)).toHaveCount(0);
+        action("move-page-boundary");
+        await expect(page.locator(`#entry-${boundary}`)).toContainText("Moved boundary");
+        await page.locator("#oplogListScroll").evaluate(element => { element.scrollTop = element.scrollHeight; });
+        await expect(page.locator(`#entry-${unseen}`)).toHaveCount(1);
+        await expect(rows).toHaveCount(101);
+    });
 }
