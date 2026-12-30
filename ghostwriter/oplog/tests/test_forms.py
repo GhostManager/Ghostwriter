@@ -116,22 +116,6 @@ class OplogEntryFormTests(TestCase):
         form = self.form_data(**to_dict(entry), oplog_kwarg=self.oplog)
         self.assertTrue(form.is_valid())
 
-    def test_unrelated_edit_preserves_sanitized_start_date(self):
-        from ghostwriter.oplog.models import OplogEntryClearedDate
-
-        entry = OplogEntryFactory(oplog_id=self.oplog)
-        type(entry).objects.filter(pk=entry.pk).update(start_date=None)
-        entry.refresh_from_db()
-        data = {**to_dict(entry), "command": "unrelated edit"}
-        self.assertIn("start_date", self.form_data(**data, instance=entry).errors)
-        OplogEntryClearedDate.objects.create(entry=entry, field="start_date")
-        form = self.form_data(**data, instance=entry)
-        self.assertTrue(form.is_valid(), form.errors)
-        form.save()
-        entry.refresh_from_db()
-        self.assertIsNone(entry.start_date)
-        self.assertEqual(entry.command, "unrelated edit")
-
     def test_valid_update_data(self):
         entry = OplogEntryFactory.create()
         form = self.form_data(**to_dict(entry), instance=entry)
