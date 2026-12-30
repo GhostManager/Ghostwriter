@@ -80,10 +80,8 @@ $(document).ready(function () {
     let pendingDeleteEntryId = null;
     let pendingCreateModalRequestId = null;
 
-    // Prevent deselecting the entry when a modal is open or in the process of closing.
-    // Bootstrap closes non-fade modals synchronously, so hidden.bs.modal fires before our
-    // keydown handler runs. We defer clearing the shield via setTimeout(0) so it outlasts
-    // the current event loop and correctly blocks any call to deselectEntry().
+    // Bootstrap can fire hidden.bs.modal before the Escape handler. Keep the modal's
+    // Escape key from also dismissing the selected entry in the same event loop.
     let modalShield = false;
     $(document).on('show.bs.modal', function () { modalShield = true; });
     $(document).on('hidden.bs.modal', function () { setTimeout(function () { modalShield = false; }, 0); });
@@ -696,7 +694,7 @@ $(document).ready(function () {
 
     function selectEntry(entryId) {
         let safeId = sanitizeEntryId(entryId);
-        if (safeId === null) return;
+        if (safeId === null || !entryDataStore[safeId]) return;
         pendingSelectionId = null;
         requestedDetailId = null;
         selectedEntryId = safeId;
@@ -714,8 +712,7 @@ $(document).ready(function () {
         setTimeout(function () { $row.removeClass('oplog-entry-highlight'); }, 2000);
     }
 
-    function deselectEntry() {
-        if (modalShield) return;
+    function clearSelection() {
         pendingSelectionId = null;
         requestedDetailId = null;
         if (selectedEntryId !== null) {
@@ -726,8 +723,9 @@ $(document).ready(function () {
         }
     }
 
-    // Expose deselectEntry globally for onclick handlers
-    window.deselectEntry = deselectEntry;
+    window.deselectEntry = function () {
+        if (!modalShield) clearSelection();
+    };
 
     // --- Global actions ---
     function generateCreateRequestId() {
@@ -1313,19 +1311,17 @@ $(document).ready(function () {
                     string: `Entry #${entry.id} was not found in the log table (it may be filtered or removed). Details are shown in the right pane.`,
                 });
             } else if (message.action === 'delete') {
-                let id = message.data;
-                let $row = $(`#entry-${id}`);
-                if ($row.length) {
-                    $row.fadeOut(300, function () {
-                        $(this).remove();
-                        delete entryDataStore[id];
-                        if (selectedEntryId == id) {
-                            deselectEntry();
-                        }
-                        updatePlaceholder();
-                    });
+                const id = sanitizeEntryId(message.data);
+                if (id === null) return;
+                delete entryDataStore[id];
+                if ([selectedEntryId, pendingSelectionId, requestedDetailId].includes(id)) {
+                    clearSelection();
                 }
-                $table.trigger('updateAll');
+                $(`#entry-${id}`).fadeOut(300, function () {
+                    $(this).remove();
+                    $table.trigger('updateAll');
+                    updatePlaceholder();
+                });
             }
         };
 
@@ -1819,7 +1815,7 @@ $(document).ready(function () {
         if (e.keyCode === 27) {
             if (!modalShield) {
                 e.preventDefault();
-                deselectEntry();
+                clearSelection();
             }
             return;
         }
