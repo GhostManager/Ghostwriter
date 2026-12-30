@@ -20,6 +20,7 @@ from ghostwriter.modules.custom_serializers import OplogEntrySerializer
 from ghostwriter.oplog.models import (
     Oplog,
     OplogEntry,
+    OplogEntryClearedDate,
     OplogEntryEvidence,
     OplogEntryRecording,
 )
@@ -34,10 +35,14 @@ def oplog_pre_save(sender, instance, **kwargs):
     Set any missing ``start_date`` and ``end_date`` values for an entry for
     :model:`oplog.OplogEntry`.
     """
-    if not instance.start_date:
-        instance.start_date = timezone.now()
-    if not instance.end_date:
-        instance.end_date = timezone.now()
+    missing = {field for field in ("start_date", "end_date") if not getattr(instance, field)}
+    if missing and not instance._state.adding:
+        cleared = OplogEntryClearedDate.objects.filter(entry_id=instance.pk).values_list("field", flat=True)
+        missing.difference_update(cleared)
+    if missing:
+        now = timezone.now()
+        for field in missing:
+            setattr(instance, field, now)
 
     instance.clean()
 
@@ -62,25 +67,22 @@ def signal_oplog_entry(sender, instance, **kwargs):
         pass
 
 
-@receiver(m2m_changed, sender=OplogEntry.tags.through)
-def signal_oplog_entry_tags(sender, instance, **kwargs):
-    """
-    Send a WebSockets message to update a user's log entry list with the
-    new or updated tags applied to an instance of :model:`oplog.OplogEntry`.
-    """
-    if isinstance(instance, OplogEntry):
+def broadcast_entry_after_commit(entry_id, using):
+    def broadcast():
         try:
-            channel_layer = get_channel_layer()
-            oplog_id = instance.oplog_id.id
-            serialized_entry = OplogEntrySerializer(instance).data
-            json_message = json.dumps({"action": "create", "data": serialized_entry})
+            entry = OplogEntry.objects.using(using).select_related("oplog_id").get(pk=entry_id)
+        except OplogEntry.DoesNotExist:
+            return  # A cascading delete removed the entry in the same transaction.
+        signal_oplog_entry(OplogEntry, entry)
 
-            async_to_sync(channel_layer.group_send)(
-                str(oplog_id), {"type": "send_oplog_entry", "text": json_message}
-            )
-        except gaierror:  # pragma: no cover
-            # WebSocket are unavailable (unit testing)
-            pass
+    transaction.on_commit(broadcast, using=using)
+
+
+@receiver(m2m_changed, sender=OplogEntry.tags.through)
+def signal_oplog_entry_tags(sender, instance, action, using, **kwargs):
+    """Broadcast committed tag changes to connected oplog clients."""
+    if isinstance(instance, OplogEntry) and action in ("post_add", "post_remove", "post_clear"):
+        broadcast_entry_after_commit(instance.pk, using)
 
 
 @receiver(post_delete, sender=OplogEntry)
@@ -131,28 +133,18 @@ def oplog_entry_evidence_deleted(sender, instance, **kwargs):
 
 
 @receiver(post_save, sender=OplogEntryRecording)
-def recording_saved(sender, instance, created, **kwargs):
+def recording_saved(sender, instance, created, using, **kwargs):
     """
     Add the "recording" tag to an :model:`oplog.OplogEntry` when a terminal recording
     is linked to it, and send a WebSockets message to update clients.
     """
     if created:
         instance.oplog_entry.tags.add("recording")
-    try:
-        entry = OplogEntry.objects.get(pk=instance.oplog_entry_id)
-        channel_layer = get_channel_layer()
-        oplog_id = entry.oplog_id.id
-        serialized_entry = OplogEntrySerializer(entry).data
-        json_message = json.dumps({"action": "create", "data": serialized_entry})
-        async_to_sync(channel_layer.group_send)(
-            str(oplog_id), {"type": "send_oplog_entry", "text": json_message}
-        )
-    except gaierror:  # pragma: no cover
-        pass
+    broadcast_entry_after_commit(instance.oplog_entry_id, using)
 
 
 @receiver(post_delete, sender=OplogEntryRecording)
-def delete_recording_file(sender, instance, **kwargs):
+def delete_recording_file(sender, instance, using, **kwargs):
     """
     Remove the "recording" tag from an :model:`oplog.OplogEntry`, delete the recording
     file from disk, and broadcast a WebSockets update when an
@@ -168,19 +160,10 @@ def delete_recording_file(sender, instance, **kwargs):
             except Exception:  # pragma: no cover
                 logger.warning("Could not delete recording file: %s", recording_name)
 
-        transaction.on_commit(delete_file_after_commit)
+        transaction.on_commit(delete_file_after_commit, using=using)
     try:
-        entry = OplogEntry.objects.get(pk=instance.oplog_entry_id)
+        entry = OplogEntry.objects.using(using).get(pk=instance.oplog_entry_id)
         entry.tags.remove("recording")
-        channel_layer = get_channel_layer()
-        oplog_id = entry.oplog_id.id
-        serialized_entry = OplogEntrySerializer(entry).data
-        json_message = json.dumps({"action": "create", "data": serialized_entry})
-        async_to_sync(channel_layer.group_send)(
-            str(oplog_id), {"type": "send_oplog_entry", "text": json_message}
-        )
+        broadcast_entry_after_commit(entry.pk, using)
     except OplogEntry.DoesNotExist:
-        # Entry was cascade-deleted; the WebSocket "delete" message was already sent
-        pass
-    except gaierror:  # pragma: no cover
         pass
