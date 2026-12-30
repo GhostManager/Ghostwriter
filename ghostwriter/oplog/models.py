@@ -10,7 +10,7 @@ from datetime import datetime
 from django import forms
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import models
+from django.db import models, router, transaction
 from django.urls import reverse
 from django.utils import timezone
 
@@ -278,6 +278,23 @@ class OplogEntry(models.Model):
 
     def user_can_delete(self, user) -> bool:
         return self.oplog_id.user_can_edit(user)
+
+    def delete(self, using=None, keep_parents=False):
+        # Django collects and deletes recordings before issuing the entry DELETE.
+        using = using or router.db_for_write(type(self), instance=self)
+        with transaction.atomic(using=using):
+            type(self).objects.using(using).filter(pk=self.pk).select_for_update().exists()
+            return super().delete(using=using, keep_parents=keep_parents)
+
+    @classmethod
+    def delete_entries(cls, queryset):
+        """Lock the bulk selection in sanitization order before collecting its children."""
+        using = queryset._db or router.db_for_write(cls)
+        with transaction.atomic(using=using):
+            entries = cls.objects.using(using)
+            selected = entries.filter(pk__in=queryset.values("pk"))
+            ids = list(selected.order_by("pk").select_for_update().values_list("pk", flat=True))
+            return entries.filter(pk__in=ids).delete()
 
     def save(self, *args, **kwargs):
         self.description = _sanitize_rich_field(self.description)

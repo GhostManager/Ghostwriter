@@ -1838,7 +1838,6 @@ class GraphqlUploadOplogRecording(JwtRequiredMixin, HasuraActionView):
     allow_large_input = True
     required_inputs = ["oplogEntryId", "file_base64", "filename"]
 
-    @transaction.atomic
     def post(self, request, *args, **kwargs):
         if self.user_obj is None:
             return JsonResponse(
@@ -1862,25 +1861,11 @@ class GraphqlUploadOplogRecording(JwtRequiredMixin, HasuraActionView):
                 utils.generate_hasura_error_payload(message, "Invalid"), status=400
             )
 
-        try:
-            entry = OplogEntry.objects.select_for_update(of=("self",)).select_related("oplog_id__project").get(
-                pk=form.cleaned_data["oplog_entry_id"]
-            )
-        except OplogEntry.DoesNotExist:
-            return JsonResponse(
-                utils.generate_hasura_error_payload(
-                    "Oplog entry does not exist", "OplogEntryDoesNotExist"
-                ),
-                status=400,
-            )
-
-        if not entry.user_can_edit(self.user_obj):
-            return JsonResponse(
-                utils.generate_hasura_error_payload(
-                    "Unauthorized access", "Unauthorized"
-                ),
-                status=401,
-            )
+        entries = OplogEntry.objects.select_related("oplog_id__project")
+        entry_id = form.cleaned_data["oplog_entry_id"]
+        _, error = self.get_editable_entry(entries, entry_id)
+        if error is not None:
+            return error
 
         # Extract searchable text from the cast file before saving
         file_bytes = form.cleaned_data["file_base64"]
@@ -1908,26 +1893,52 @@ class GraphqlUploadOplogRecording(JwtRequiredMixin, HasuraActionView):
                 )
         recording_text, text_warning = extract_cast_text(file_bytes)
 
-        # Replace any existing recording
-        try:
-            entry.recording.delete()
-        except OplogEntryRecording.DoesNotExist:
-            logger.debug(
-                "Oplog entry %s has no existing recording to replace.",
-                entry.id,
-                exc_info=True,
-            )
+        with transaction.atomic():
+            entry, error = self.get_editable_entry(entries.select_for_update(of=("self",)), entry_id)
+            if error is not None:
+                return error
 
-        recording = OplogEntryRecording(oplog_entry=entry, uploaded_by=self.user_obj)
-        recording.recording_file = ContentFile(
-            file_bytes, name=form.cleaned_data["filename"]
-        )
-        recording.recording_text = recording_text
-        recording.save()
+            # Replace any existing recording
+            try:
+                entry.recording.delete()
+            except OplogEntryRecording.DoesNotExist:
+                logger.debug(
+                    "Oplog entry %s has no existing recording to replace.",
+                    entry.id,
+                    exc_info=True,
+                )
+
+            recording = OplogEntryRecording(oplog_entry=entry, uploaded_by=self.user_obj)
+            recording.recording_file = ContentFile(
+                file_bytes, name=form.cleaned_data["filename"]
+            )
+            recording.recording_text = recording_text
+            recording.save()
         response_data = {"id": recording.pk, "oplogEntryId": entry.pk}
         if text_warning:
             response_data["warning"] = text_warning
         return JsonResponse(response_data, status=201)
+
+    def get_editable_entry(self, entries, entry_id):
+        try:
+            entry = entries.get(pk=entry_id)
+        except OplogEntry.DoesNotExist:
+            return None, JsonResponse(
+                utils.generate_hasura_error_payload(
+                    "Oplog entry does not exist", "OplogEntryDoesNotExist"
+                ),
+                status=400,
+            )
+
+        user = User.objects.filter(pk=self.user_obj.pk, is_active=True).first()
+        if user is None or not entry.user_can_edit(user):
+            return None, JsonResponse(
+                utils.generate_hasura_error_payload(
+                    "Unauthorized access", "Unauthorized"
+                ),
+                status=401,
+            )
+        return entry, None
 
 
 class GraphqlDownloadRecording(JwtRequiredMixin, HasuraActionView):
