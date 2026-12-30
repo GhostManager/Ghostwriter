@@ -32,8 +32,6 @@ from django.views.generic.detail import DetailView, SingleObjectMixin
 from django.views.generic.edit import CreateView, DeleteView, UpdateView, View
 
 # 3rd Party Libraries
-from asgiref.sync import async_to_sync
-from channels.layers import get_channel_layer
 from tablib import Dataset
 
 # Ghostwriter Libraries
@@ -47,7 +45,6 @@ from ghostwriter.oplog.forms import OplogEntryForm, OplogEvidenceForm, OplogForm
 from ghostwriter.oplog.models import (
     Oplog,
     OplogEntry,
-    OplogEntryClearedDate,
     OplogEntryEvidence,
     OplogEntryRecording,
     OplogSanitization,
@@ -224,6 +221,7 @@ class OplogSanitize(RoleBasedAccessControlMixin, SingleObjectMixin, View):
 
         # Allows a recordings-only sanitization that doesn't require any field selections, since recordings are handled separately
         if fields or sanitize_recordings:
+            entries = list(obj.entries.all())
             logger.info(
                 "Sanitizing log entries for %s %s by request of %s",
                 obj.__class__.__name__,
@@ -236,7 +234,6 @@ class OplogSanitize(RoleBasedAccessControlMixin, SingleObjectMixin, View):
             }
             try:
                 with transaction.atomic():
-                    entries = list(obj.entries.select_for_update().order_by("pk"))
                     for entry in entries:
                         # Only process fields if non-recording fields were selected; otherwise skip directly to recording sanitization
                         if fields:
@@ -276,14 +273,6 @@ class OplogSanitize(RoleBasedAccessControlMixin, SingleObjectMixin, View):
                             entries, bulk_update_fields, batch_size=100
                         )
 
-                    cleared_dates = self.nullable_date_fields.intersection(fields)
-                    if cleared_dates:
-                        OplogEntryClearedDate.objects.bulk_create(
-                            (OplogEntryClearedDate(entry_id=entry.pk, field=field)
-                             for entry in entries for field in cleared_dates),
-                            batch_size=500, ignore_conflicts=True,
-                        )
-
                     # Use PostgreSQL's clock after the entry writes so the audit
                     # timestamp and trigger-maintained ``updated_at`` values are
                     # directly comparable.
@@ -299,10 +288,6 @@ class OplogSanitize(RoleBasedAccessControlMixin, SingleObjectMixin, View):
                         or self.request.user.username,
                         fields=fields,
                     )
-                    # bulk_update bypasses the per-entry WebSocket signals.
-                    transaction.on_commit(lambda: async_to_sync(get_channel_layer().group_send)(
-                        str(obj.pk), {"type": "send_oplog_entry", "text": json.dumps({"action": "resync"})}
-                    ), robust=True)
                     data["sanitization"] = {
                         "sanitized_at": sanitization.sanitized_at.isoformat(),
                         "sanitized_by_name": sanitization.sanitized_by_name,
@@ -1248,6 +1233,7 @@ class OplogRecordingUpload(RoleBasedAccessControlMixin, View):
         )
 
     def post(self, request, *args, **kwargs):
+        entry = self.get_entry()
         recording_file = request.FILES.get("recording_file")
         if not recording_file:
             return JsonResponse(
@@ -1276,34 +1262,31 @@ class OplogRecordingUpload(RoleBasedAccessControlMixin, View):
                     {"result": "error", "message": error_message}, status=error_status
                 )
 
+        # Update an existing recording in place when possible so a failed replacement
+        # does not delete the current attachment before the new file is safely saved.
+        try:
+            recording = entry.recording
+        except OplogEntryRecording.DoesNotExist:
+            recording = OplogEntryRecording(oplog_entry=entry)
+
+        old_recording_name = ""
+        old_recording_storage = None
+        if recording.pk and recording.recording_file:
+            # Keep a handle to the previous file and only delete it after the new save
+            # commits successfully. This avoids data loss on transient upload failures.
+            old_recording_name = recording.recording_file.name
+            old_recording_storage = recording.recording_file.storage
+
         # Extract searchable text from a bounded prefix of the cast file before saving.
         # The upload itself is still stored in full; only the search-text extraction is capped.
         file_content = recording_file.read(get_cast_parse_input_bytes() + 1)
         recording_file.seek(0)
         recording_text, text_warning = extract_cast_text(file_content)
 
+        recording.uploaded_by = request.user
+        recording.recording_file = recording_file
+        recording.recording_text = recording_text
         with transaction.atomic():
-            entry = get_object_or_404(OplogEntry.objects.select_for_update(), pk=self.kwargs["pk"])
-            if not entry.user_can_edit(request.user):
-                return self.handle_no_permission()
-            # Update an existing recording in place when possible so a failed replacement
-            # does not delete the current attachment before the new file is safely saved.
-            try:
-                recording = entry.recording
-            except OplogEntryRecording.DoesNotExist:
-                recording = OplogEntryRecording(oplog_entry=entry)
-
-            old_recording_name = ""
-            old_recording_storage = None
-            if recording.pk and recording.recording_file:
-                # Keep a handle to the previous file and only delete it after the new save
-                # commits successfully. This avoids data loss on transient upload failures.
-                old_recording_name = recording.recording_file.name
-                old_recording_storage = recording.recording_file.storage
-
-            recording.uploaded_by = request.user
-            recording.recording_file = recording_file
-            recording.recording_text = recording_text
             recording.save()
             if (
                 old_recording_name
@@ -1343,11 +1326,8 @@ class OplogRecordingDelete(RoleBasedAccessControlMixin, View):
             status=403,
         )
 
-    @transaction.atomic
     def post(self, request, *args, **kwargs):
-        entry = get_object_or_404(OplogEntry.objects.select_for_update(), pk=self.kwargs["pk"])
-        if not entry.user_can_edit(request.user):
-            return self.handle_no_permission()
+        entry = self.get_entry()
         try:
             entry.recording.delete()
             logger.info(

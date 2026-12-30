@@ -1188,11 +1188,6 @@ $(document).ready(function () {
         socket.onmessage = function (e) {
             let message = JSON.parse(e.data);
 
-            if (message.action === 'resync') {
-                pendingOperation = null;
-                fetch(true);
-                return;
-            }
             if (message.action === 'sync') {
                 if (!pendingOperation || pendingOperation.id !== message.request_id) return;
                 pendingOperation = null;

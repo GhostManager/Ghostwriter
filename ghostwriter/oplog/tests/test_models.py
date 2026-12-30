@@ -62,12 +62,6 @@ class OplogEntryModelTests(TestCase):
     def setUpTestData(cls):
         cls.OplogEntry = OplogEntryFactory._meta.model
 
-    def test_missing_dates_default_to_one_instant(self):
-        entry = OplogEntryFactory(start_date=None, end_date=None)
-        entry.refresh_from_db()
-        self.assertIsNotNone(entry.start_date)
-        self.assertEqual(entry.start_date, entry.end_date)
-
     def test_crud_finding(self):
         # Create
         entry = OplogEntryFactory(tool="Rubeus.exe")
