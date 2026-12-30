@@ -23,7 +23,7 @@ export default defineConfig({
         },
         {
             name: "firefox",
-            testMatch: [firefoxReportFinding, "**/case_change.spec.ts", "**/report_notifications.spec.ts"],
+            testMatch: [firefoxReportFinding, "**/case_change.spec.ts", "**/report_notifications.spec.ts", "**/oplog_reconnect.spec.ts"],
             use: {
                 ...devices["Desktop Firefox"],
                 trace: "off",

@@ -49,7 +49,7 @@
     <!-- Toolbar -->
     <div class="oplog-toolbar">
         <div class="oplog-toolbar-actions">
-            <button id="createNewEntryButton" type="button" class="btn btn-sm oplog-create-entry oplog-toolbar-action" onclick="createEntry({{ oplog.pk }});">
+            <button id="createNewEntryButton" type="button" disabled class="btn btn-sm oplog-create-entry oplog-toolbar-action" onclick="createEntry({{ oplog.pk }});">
                 <i class="fas fa-plus-square" aria-hidden="true"></i> Create Entry
             </button>
             <button id="columnSelectDropdown" type="button" class="btn btn-outline-secondary btn-sm oplog-toolbar-action" aria-expanded="false" aria-controls="columnSelect">
@@ -112,7 +112,7 @@
             </button>
             <div class="input-group input-group-sm oplog-filter-group">
                 <span class="input-group-text" id="filter-addon"><i class="fas fa-filter"></i></span>
-                <input id="searchInput" type="search" class="form-control" placeholder="Filter entries" aria-label="Filter log entries" aria-describedby="filter-addon">
+                <input id="searchInput" disabled type="search" class="form-control" placeholder="Filter entries" aria-label="Filter log entries" aria-describedby="filter-addon">
                 <button id="clearSearchBtn" class="btn btn-outline-secondary" type="button" aria-label="Clear entry filter" disabled><i class="fas fa-times"></i></button>
             </div>
         </div>
@@ -150,7 +150,7 @@
                     <i class="fas fa-inbox oplog-list-placeholder-icon" aria-hidden="true"></i>
                     <p id="oplogEmptyTitle" class="oplog-empty-title">No entries yet</p>
                     <p id="oplogEmptyDescription" class="oplog-empty-description">Create an entry to begin recording activity.</p>
-                    <button id="oplogEmptyAction" type="button" class="btn btn-sm btn-outline-secondary">Create Entry</button>
+                    <button id="oplogEmptyAction" type="button" disabled class="btn btn-sm btn-outline-secondary">Create Entry</button>
                 </div>
                 <div style="display:none;" id="oplogTableLoading" class="oplog-list-placeholder">
                     <i class="fas fa-sync fa-spin" aria-hidden="true"></i> Loading entries...
@@ -290,7 +290,7 @@
               </div>
               <div class="modal-footer">
                   <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
-                  <button id="confirmOplogEntryDelete" type="button" class="btn btn-danger">Delete permanently</button>
+                  <button id="confirmOplogEntryDelete" type="button" disabled class="btn btn-danger">Delete permanently</button>
               </div>
           </div>
       </div>

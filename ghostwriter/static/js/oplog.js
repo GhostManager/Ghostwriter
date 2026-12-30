@@ -44,6 +44,7 @@ $(document).ready(function () {
     const $entryDefaultsCount = $('#entryDefaultsCount');
     const $clearEntryDefaultsBtn = $('#clearEntryDefaultsBtn');
     const $entryDefaultInputs = $('.js-oplog-entry-default');
+    const $confirmDeleteButton = $('#confirmOplogEntryDelete');
     const $createEntryButton = $('#createNewEntryButton');
 
     const entryDefaultFields = [
@@ -68,7 +69,13 @@ $(document).ready(function () {
     let socket = null;
     let allEntriesFetched = false;
     let errorDisplayed = false;
+    let retryDelay = 5000;
+    let nextPageOffset = 0;
+    let nextPageCursor = null;
+    let syncRequestId = 0;
     let pendingOperation = null;
+    let displayedFilter = $searchInput.val();
+    let accessEnded = false;
     let selectedEntryId = null;
     let pendingDeleteEntryId = null;
     let pendingCreateModalRequestId = null;
@@ -292,6 +299,14 @@ $(document).ready(function () {
 
     // --- Placeholders ---
     function updatePlaceholder() {
+        if (accessEnded) {
+            $oplogTableLoading.hide();
+            $oplogEmptyTitle.text('Access ended');
+            $oplogEmptyDescription.text('Access to this activity log has ended.');
+            $oplogEmptyAction.hide();
+            $oplogTableNoEntries.toggle(!$tableBody.find('> tr').length);
+            return;
+        }
         if (pendingOperation) {
             $oplogTableLoading.show();
             $oplogTableNoEntries.hide();
@@ -305,6 +320,7 @@ $(document).ready(function () {
             hasFilter ? 'Try another search or clear the current filter.' : 'Create an entry to begin recording activity.'
         );
         $oplogEmptyAction.text(hasFilter ? 'Clear Filter' : 'Create Entry').attr('data-empty-action', hasFilter ? 'clear-filter' : 'create');
+        updateSocketActions();
         $oplogTableNoEntries.toggle(isEmpty);
     }
 
@@ -489,10 +505,10 @@ $(document).ready(function () {
         }
         html += `<div class="oplog-detail-actions">
             <button class="btn btn-sm btn-outline-secondary" data-bs-toggle="tooltip" data-bs-placement="top" title="Edit entry" aria-label="Edit entry" onclick="editEntry(${safeId})"><i class="fas fa-edit"></i></button>
-            <button class="btn btn-sm btn-outline-secondary" data-bs-toggle="tooltip" data-bs-placement="top" title="Copy entry" aria-label="Copy entry" onclick="copyEntry(this)" entry-id="${safeId}"><i class="fa fa-copy"></i></button>
+            <button class="btn btn-sm btn-outline-secondary" data-bs-toggle="tooltip" data-bs-placement="top" title="Copy entry" aria-label="Copy entry" data-oplog-socket-action onclick="copyEntry(this)" entry-id="${safeId}"><i class="fa fa-copy"></i></button>
             <button class="btn btn-sm btn-outline-secondary" data-bs-toggle="tooltip" data-bs-placement="top" title="Copy as JSON" aria-label="Copy entry as JSON" onclick="convertRowToJSON(${safeId})"><i class="fas fa-clipboard"></i></button>
             <button class="btn btn-sm btn-outline-secondary" data-bs-toggle="tooltip" data-bs-placement="top" title="Copy deep link" aria-label="Copy deep link" onclick="copyDeepLink(${safeId})"><i class="fas fa-link"></i></button>
-            <button class="btn btn-sm btn-outline-danger danger" data-bs-toggle="tooltip" data-bs-placement="top" title="Delete entry" aria-label="Delete entry" onclick="requestDeleteEntry(this)" entry-id="${safeId}"><i class="fa fa-trash"></i></button>
+            <button class="btn btn-sm btn-outline-danger danger" data-bs-toggle="tooltip" data-bs-placement="top" title="Delete entry" aria-label="Delete entry" data-oplog-socket-action onclick="requestDeleteEntry(this)" entry-id="${safeId}"><i class="fa fa-trash"></i></button>
             <button class="btn btn-sm btn-outline-secondary" data-bs-toggle="tooltip" data-bs-placement="top" title="Close details (ESC)" aria-label="Close details" onclick="deselectEntry()"><i class="fas fa-times"></i></button>
         </div>`;
         html += `</div>`;
@@ -616,6 +632,7 @@ $(document).ready(function () {
 
         html += `</div>`; // end body
         $detailContent.html(html).show();
+        updateSocketActions();
         $detailEmpty.hide();
         $detailContent[0].querySelectorAll('[data-bs-toggle="tooltip"]').forEach(function (tooltip) {
             bootstrap.Tooltip.getOrCreateInstance(tooltip);
@@ -715,16 +732,31 @@ $(document).ready(function () {
         return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
     }
 
+    function socketIsOpen() {
+        return socket?.readyState === WebSocket.OPEN;
+    }
+
+    function updateSocketActions() {
+        const open = socketIsOpen();
+        const createDisabled = !open || pendingCreateModalRequestId !== null;
+        $createEntryButton.prop('disabled', createDisabled);
+        $searchInput.prop('disabled', !open);
+        $clearSearchBtn.prop('disabled', !open || !$searchInput.val());
+        $oplogEmptyAction.prop('disabled', !open || (createDisabled && $oplogEmptyAction.attr('data-empty-action') !== 'clear-filter'));
+        $detailContent.find('[data-oplog-socket-action]').prop('disabled', !open);
+        $confirmDeleteButton.prop('disabled', !open || pendingDeleteEntryId === null);
+    }
+
     function clearPendingCreate() {
         pendingCreateModalRequestId = null;
-        $createEntryButton.removeClass('disabled').attr('aria-disabled', 'false');
+        updateSocketActions();
     }
 
     window.createEntry = function (id) {
-        if (pendingCreateModalRequestId !== null) return;
+        if (!socketIsOpen() || pendingCreateModalRequestId !== null) return;
 
         pendingCreateModalRequestId = generateCreateRequestId();
-        $createEntryButton.addClass('disabled').attr('aria-disabled', 'true');
+        updateSocketActions();
         try {
             socket.send(JSON.stringify({
                 action: 'create',
@@ -739,13 +771,16 @@ $(document).ready(function () {
     };
 
     window.requestDeleteEntry = function ($ele) {
+        if (!socketIsOpen()) return;
         let safeId = sanitizeEntryId($($ele).attr('entry-id'));
         if (safeId === null) return;
         pendingDeleteEntryId = safeId;
+        updateSocketActions();
         $('#oplog-entry-delete-modal').modal('show');
     };
 
     window.copyEntry = function ($ele) {
+        if (!socketIsOpen()) return;
         let id = $($ele).attr('entry-id');
         socket.send(JSON.stringify({ action: 'copy', oplogEntryId: id }));
         displayToastTop({ type: 'success', string: 'Successfully cloned a log entry.', title: 'Log Update' });
@@ -1099,14 +1134,18 @@ $(document).ready(function () {
 
     // --- WebSocket ---
     function fetch(clear_existing) {
+        if (!socketIsOpen()) return;
         const new_filter = $searchInput.val();
-        const new_offset = clear_existing ? 0 : $tableBody.find('> tr').length;
+        const new_offset = clear_existing ? 0 : nextPageOffset;
         if (pendingOperation !== null && pendingOperation.filter === new_filter && pendingOperation.offset === new_offset) return;
 
-        pendingOperation = { filter: new_filter, offset: new_offset };
+        pendingOperation = { filter: new_filter, offset: new_offset, id: ++syncRequestId };
         allEntriesFetched = false;
 
         if (clear_existing) {
+            nextPageOffset = 0;
+            nextPageCursor = null;
+            displayedFilter = new_filter;
             $tableBody.find('tr').remove();
             entryDataStore = {};
             if (selectedEntryId) {
@@ -1123,6 +1162,8 @@ $(document).ready(function () {
             action: 'sync',
             oplog_id: oplog_id,
             offset: new_offset,
+            cursor: nextPageCursor,
+            request_id: pendingOperation.id,
             filter: new_filter,
         }));
     }
@@ -1131,7 +1172,12 @@ $(document).ready(function () {
         let endpoint = protocol + window.location.host + '/ws' + window.location.pathname;
         socket = new WebSocket(endpoint);
 
+        let healthyTimer;
         socket.onopen = function () {
+            healthyTimer = setTimeout(() => { retryDelay = 5000; }, 30000);
+            updateSocketActions();
+            // A request from the previous connection cannot receive a reply here.
+            pendingOperation = null;
             $connectionStatus.html('Connected');
             $connectionStatus.removeClass('disconnected').addClass('connected');
             errorDisplayed = false;
@@ -1143,12 +1189,21 @@ $(document).ready(function () {
             let message = JSON.parse(e.data);
 
             if (message.action === 'sync') {
-                if (!pendingOperation || pendingOperation.filter !== message.filter || pendingOperation.offset !== message.offset) return;
+                if (!pendingOperation || pendingOperation.id !== message.request_id) return;
                 pendingOperation = null;
 
                 let entries = message.data;
+                nextPageOffset += entries.length;
+                nextPageCursor = message.next_cursor;
+                let addedRows = false;
                 if (entries.length !== 0) {
-                    entries.forEach(el => $tableBody.append(generateRow(el)));
+                    entries.forEach(entry => {
+                        // A live update may already have rendered a newer copy during sync.
+                        if (!document.getElementById(`entry-${entry.id}`)) {
+                            $tableBody.append(generateRow(entry));
+                            addedRows = true;
+                        }
+                    });
                 } else {
                     allEntriesFetched = true;
                 }
@@ -1184,6 +1239,8 @@ $(document).ready(function () {
                     let firstId = $tableBody.find('tr').first().data('entry-id');
                     selectEntry(firstId);
                 }
+                // A duplicate-only page does not extend the scroll area or trigger another scroll.
+                if (entries.length && !addedRows && !pendingOperation) fetch(false);
             } else if (message.action === 'create_modal_ack') {
                 if (message.modal_request_id !== pendingCreateModalRequestId) return;
 
@@ -1202,7 +1259,7 @@ $(document).ready(function () {
                 let entry = message.data;
                 let entryId = entry.id;
 
-                if ($searchInput.val() !== '') {
+                if (String($searchInput.val() || '').trim() !== '') {
                     fetch(true);
                     return;
                 }
@@ -1261,21 +1318,36 @@ $(document).ready(function () {
             }
         };
 
-        socket.onerror = function (e) {
-            $connectionStatus.html('Disconnected');
-            $connectionStatus.removeClass('connected').addClass('disconnected');
-            console.error('[!] error: ', e);
-            socket.close();
-            if (!errorDisplayed) {
-                displayToastTop({ type: 'error', string: 'Websocket has been disconnected.', title: 'Websocket Disconnected' });
-                errorDisplayed = true;
-            }
+        socket.onerror = function (event) {
+            console.error('Activity log WebSocket error', event);
         };
 
-        socket.onclose = function () {
+        socket.onclose = function (event) {
+            clearTimeout(healthyTimer);
+            clearTimeout(filter_debounce_timeout_id);
+            filter_debounce_timeout_id = null;
+            pendingOperation = null;
+            $searchInput.val(displayedFilter);
+            if (pendingDeleteEntryId !== null) {
+                pendingDeleteEntryId = null;
+                $('#oplog-entry-delete-modal').modal('hide');
+            }
+            if (pendingCreateModalRequestId !== null) {
+                displayToastTop({
+                    type: 'warning', title: 'Entry creation unconfirmed', delay: 0,
+                    string: 'The connection closed before the server confirmed creation. Check the log after reconnecting before creating another entry.',
+                });
+            }
             clearPendingCreate();
-            $connectionStatus.html('Disconnected');
             $connectionStatus.removeClass('connected').addClass('disconnected');
+            if (event.code === 4403) {
+                accessEnded = true;
+                $connectionStatus.text('Access ended');
+                updatePlaceholder();
+                displayToastTop({ type: 'warning', string: 'Access to this activity log has ended.', title: 'Access ended' });
+                return;
+            }
+            $connectionStatus.text('Disconnected');
             if (!errorDisplayed) {
                 displayToastTop({ type: 'error', string: 'Websocket has been disconnected.', title: 'Websocket Disconnected' });
                 errorDisplayed = true;
@@ -1283,7 +1355,8 @@ $(document).ready(function () {
             setTimeout(function () {
                 console.log('Retrying connection');
                 connect();
-            }, 5000);
+            }, retryDelay);
+            retryDelay = Math.min(retryDelay * 2, 30000);
         };
     }
 
@@ -1672,8 +1745,8 @@ $(document).ready(function () {
         }
     });
 
-    $('#confirmOplogEntryDelete').click(function () {
-        if (pendingDeleteEntryId === null) return;
+    $confirmDeleteButton.click(function () {
+        if (!socketIsOpen() || pendingDeleteEntryId === null) return;
         socket.send(JSON.stringify({ action: 'delete', oplogEntryId: pendingDeleteEntryId }));
         pendingDeleteEntryId = null;
         $('#oplog-entry-delete-modal').modal('hide');
@@ -1682,6 +1755,7 @@ $(document).ready(function () {
 
     $('#oplog-entry-delete-modal').on('hidden.bs.modal', function () {
         pendingDeleteEntryId = null;
+        updateSocketActions();
     });
 
     // --- Mute toggle ---

@@ -16,9 +16,9 @@ function fixture(action: string, name: string, cookie = "") {
     }).trim();
 }
 
-export async function verifyRevokedReconnect(page: Page, baseURL: string) {
+export async function verifyRevokedReconnect(page: Page, baseURL: string, kind: "report" | "oplog") {
     const name = "ws-test-" + randomUUID();
-    const { path, socket, cookieName, cookie } = JSON.parse(fixture("setup", name));
+    const { path, socket, cookieName, cookie } = JSON.parse(fixture("setup-" + kind, name));
     try {
         await page.context().addCookies([{ name: cookieName, value: cookie, url: baseURL }]);
         await page.addInitScript((target) => {
@@ -45,9 +45,10 @@ export async function verifyRevokedReconnect(page: Page, baseURL: string) {
         const interrupt = () => page.evaluate("connections.at(-1).close(4000, 'test interruption')");
         await interrupt();
         await expect.poll(states).toEqual([3]);
+        if (kind === "oplog") fixture("create-entry", name);
         await page.clock.fastForward(5000);
         await expect.poll(states).toEqual([3, 1]);
-        fixture("publish", name);
+        if (kind === "report") fixture("publish", name);
         await expect.poll(() => page.evaluate<string[]>("messages.slice()"))
             .toContainEqual(expect.stringContaining(name));
 
@@ -55,8 +56,15 @@ export async function verifyRevokedReconnect(page: Page, baseURL: string) {
         await expect.poll(() => page.evaluate("closes.slice()")).toEqual([4000, 4000]);
         fixture("revoke", name);
         const delivered = await page.evaluate("messages.length");
-        await page.clock.fastForward(5000);
+        // The second interruption occurs before the replacement is healthy.
+        await page.clock.fastForward(10000);
         await expect.poll(() => page.evaluate("closes.slice()")).toEqual([4000, 4000, 4403]);
+        if (kind === "oplog") {
+            await expect(page.locator("#oplogEmptyTitle")).toHaveText("Access ended");
+            await expect(page.locator("#oplogTableNoEntries")).toBeVisible();
+            await expect(page.locator("#oplogTableLoading")).toBeHidden();
+            await expect(page.locator("#searchInput")).toBeDisabled();
+        }
         await page.clock.fastForward(60_000);
         expect(await states()).toEqual([3, 3, 3]);
         expect(await page.evaluate("messages.length")).toBe(delivered);
@@ -64,4 +72,48 @@ export async function verifyRevokedReconnect(page: Page, baseURL: string) {
         await page.close();
         fixture("cleanup", name, cookie);
     }
+}
+
+export async function withLiveOplog(page: Page, baseURL: string, run: (
+    url: string, action: (name: string) => string
+) => Promise<void>) {
+    const name = "ws-page-" + randomUUID();
+    const { path, cookieName, cookie } = JSON.parse(fixture("setup-oplog", name));
+    try {
+        await page.context().addCookies([{ name: cookieName, value: cookie, url: baseURL }]);
+        // Hasura can echo bulk fixture inserts long after setup. Exercise the page as if
+        // those historical notifications arrived before the browser connected.
+        await page.addInitScript((fixtureName) => {
+            window.WebSocket = class extends WebSocket {
+                constructor(url: string | URL, protocols?: string | string[]) {
+                    super(url, protocols);
+                    if (!this.url.includes("/ws/oplog/")) return;
+                    this.addEventListener("message", event => {
+                        const message = JSON.parse(event.data);
+                        if (event.isTrusted && message.action === "create" && message.data.operator_name === fixtureName)
+                            event.stopImmediatePropagation();
+                    });
+                }
+            };
+        }, name);
+        await run(new URL(path, baseURL).href, action => fixture(action, name));
+    } finally {
+        await page.close();
+        fixture("cleanup", name, cookie);
+    }
+}
+
+export async function verifyEditedPageBoundary(page: Page, baseURL: string) {
+    await withLiveOplog(page, baseURL, async (url, action) => {
+        const { unseen, boundary } = JSON.parse(action("seed-pages"));
+        await page.goto(url);
+        const rows = page.locator("#oplogTableBody tr[data-entry-id]");
+        await expect(rows).toHaveCount(100, { timeout: 20_000 });
+        await expect(page.locator(`#entry-${unseen}`)).toHaveCount(0);
+        action("move-page-boundary");
+        await expect(page.locator(`#entry-${boundary}`)).toContainText("Moved boundary");
+        await page.locator("#oplogListScroll").evaluate(element => { element.scrollTop = element.scrollHeight; });
+        await expect(page.locator(`#entry-${unseen}`)).toHaveCount(1);
+        await expect(rows).toHaveCount(101);
+    });
 }
