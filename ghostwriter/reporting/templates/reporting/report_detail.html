@@ -523,39 +523,7 @@
     let report_id = '{{ report.id }}';
     let csrftoken = '{{ csrf_token }}';
 
-    {% comment %} Connect to channel for report-specific notifications {% endcomment %}
-    function webSocketInit() {
-      ws_report = new WebSocket(
-        protocol + window.location.host +
-        '/ws/reports/' + {{ report.id }} + '/');
-
-      {% comment %} Handle successful WebSocket connection {% endcomment %}
-      ws_report.onopen = function () {
-        console.log('Connected to report notification WebSocket');
-        spinnerModal.hide();
-      };
-
-      {% comment %} Handle receiving report-specific messages {% endcomment %}
-      ws_report.onmessage = function (e) {
-        let data = JSON.parse(e.data);
-        if (data.message['status'] === 'success') {
-          console.log('Completed report generation');
-          setTimeout(() => {
-            spinnerModal.hide();
-          }, 1000);
-        }
-      };
-
-      {% comment %} Handle unexpected WebSocket closures {% endcomment %}
-      ws_report.onclose = function () {
-        console.error('Report notification WebSocket closed unexpectedly');
-        setTimeout(() => {
-          webSocketInit();
-        }, 2000);
-      };
-    }
-
-    webSocketInit();
+    connectReportNotifications(protocol + window.location.host + '/ws/reports/{{ report.id }}/', spinnerModal);
 
     {% comment %} Display the loading spinner while report generates {% endcomment %}
     $('.js-generate-report').click(function () {

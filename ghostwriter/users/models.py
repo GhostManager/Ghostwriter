@@ -139,8 +139,11 @@ class User(AbstractUser):
         return self.name
 
     def get_clean_username(self):
-        """Return a hex-encoded username to ensure the username is safe for WebSockets channel names."""
-        return hexlify(self.username.encode()).decode()
+        """Return the personal notification key. Channels group names must be under 100 characters."""
+        encoded = hexlify(self.username.encode()).decode()
+        if len("notify_" + encoded) < 100:
+            return encoded
+        return f"user_{self.pk}"
 
     @property
     def is_privileged(self):
