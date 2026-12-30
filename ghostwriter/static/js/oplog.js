@@ -80,10 +80,8 @@ $(document).ready(function () {
     let pendingDeleteEntryId = null;
     let pendingCreateModalRequestId = null;
 
-    // Prevent deselecting the entry when a modal is open or in the process of closing.
-    // Bootstrap closes non-fade modals synchronously, so hidden.bs.modal fires before our
-    // keydown handler runs. We defer clearing the shield via setTimeout(0) so it outlasts
-    // the current event loop and correctly blocks any call to deselectEntry().
+    // Bootstrap can fire hidden.bs.modal before the Escape handler. Keep the modal's
+    // Escape key from also dismissing the selected entry in the same event loop.
     let modalShield = false;
     $(document).on('show.bs.modal', function () { modalShield = true; });
     $(document).on('hidden.bs.modal', function () { setTimeout(function () { modalShield = false; }, 0); });
@@ -91,7 +89,8 @@ $(document).ready(function () {
     // Deep-link support: read ?entry=<id>#entry-<id> from the URL
     const urlParams = new URLSearchParams(window.location.search);
     const deepLinkEntryId = parseInt(urlParams.get('entry') || '0') || null;
-    let deepLinkResolved = false;
+    let pendingSelectionId = deepLinkEntryId;
+    let requestedDetailId = null;
 
     // Store all entry data keyed by ID
     let entryDataStore = {};
@@ -695,7 +694,9 @@ $(document).ready(function () {
 
     function selectEntry(entryId) {
         let safeId = sanitizeEntryId(entryId);
-        if (safeId === null) return;
+        if (safeId === null || !entryDataStore[safeId]) return;
+        pendingSelectionId = null;
+        requestedDetailId = null;
         selectedEntryId = safeId;
         $tableBody.find('tr').removeClass('oplog-entry-selected').attr('aria-selected', 'false');
         $(`#entry-${safeId}`).addClass('oplog-entry-selected').attr('aria-selected', 'true');
@@ -711,8 +712,9 @@ $(document).ready(function () {
         setTimeout(function () { $row.removeClass('oplog-entry-highlight'); }, 2000);
     }
 
-    function deselectEntry() {
-        if (modalShield) return;
+    function clearSelection() {
+        pendingSelectionId = null;
+        requestedDetailId = null;
         if (selectedEntryId !== null) {
             $tableBody.find('tr').removeClass('oplog-entry-selected').attr('aria-selected', 'false');
             selectedEntryId = null;
@@ -721,8 +723,9 @@ $(document).ready(function () {
         }
     }
 
-    // Expose deselectEntry globally for onclick handlers
-    window.deselectEntry = deselectEntry;
+    window.deselectEntry = function () {
+        if (!modalShield) clearSelection();
+    };
 
     // --- Global actions ---
     function generateCreateRequestId() {
@@ -1133,7 +1136,7 @@ $(document).ready(function () {
     };
 
     // --- WebSocket ---
-    function fetch(clear_existing) {
+    function fetch(clear_existing, selectionToRestore = null) {
         if (!socketIsOpen()) return;
         const new_filter = $searchInput.val();
         const new_offset = clear_existing ? 0 : nextPageOffset;
@@ -1143,6 +1146,8 @@ $(document).ready(function () {
         allEntriesFetched = false;
 
         if (clear_existing) {
+            pendingSelectionId = selectionToRestore;
+            requestedDetailId = null;
             nextPageOffset = 0;
             nextPageCursor = null;
             displayedFilter = new_filter;
@@ -1182,7 +1187,7 @@ $(document).ready(function () {
             $connectionStatus.removeClass('disconnected').addClass('connected');
             errorDisplayed = false;
             $oplogTableLoading.show();
-            fetch(true);
+            fetch(true, selectedEntryId ?? pendingSelectionId ?? requestedDetailId);
         };
 
         socket.onmessage = function (e) {
@@ -1213,23 +1218,21 @@ $(document).ready(function () {
                 $table.trigger('updateAll');
                 $table.trigger('updateCache');
 
-                // Deep-link: scroll to and select the target entry if it's now loaded
-                if (deepLinkEntryId && !deepLinkResolved) {
-                    if (entryDataStore[deepLinkEntryId]) {
-                        // Entry arrived in this page — select and scroll
-                        deepLinkResolved = true;
-                        selectEntry(deepLinkEntryId);
-                        scrollToEntry(deepLinkEntryId);
+                // Restore from fresh socket data, including selections beyond the first page.
+                if (pendingSelectionId) {
+                    const target = pendingSelectionId;
+                    if (entryDataStore[target]) {
+                        selectEntry(target);
+                        scrollToEntry(target);
                     } else if (allEntriesFetched) {
-                        // All pages exhausted and entry still not found — fall back to detail-pane display
-                        deepLinkResolved = true;
-                        socket.send(JSON.stringify({ action: 'fetch_entry', oplogEntryId: deepLinkEntryId }));
+                        pendingSelectionId = null;
+                        requestedDetailId = target;
+                        socket.send(JSON.stringify({ action: 'fetch_entry', oplogEntryId: target }));
                     } else {
-                        // Entry not yet in this page — load the next page and keep checking
                         fetch(false);
                     }
                 } else if (
-                    !deepLinkEntryId &&
+                    !requestedDetailId && !deepLinkEntryId &&
                     !selectedEntryId &&
                     $tableBody.find('tr').length > 0 &&
                     window.matchMedia('(min-width: 721px)').matches
@@ -1260,7 +1263,8 @@ $(document).ready(function () {
                 let entryId = entry.id;
 
                 if (String($searchInput.val() || '').trim() !== '') {
-                    fetch(true);
+                    const sameFilter = $searchInput.val() === displayedFilter;
+                    fetch(true, sameFilter ? selectedEntryId ?? pendingSelectionId ?? requestedDetailId : null);
                     return;
                 }
 
@@ -1289,11 +1293,16 @@ $(document).ready(function () {
                     $newRow.fadeIn(400);
                 }
                 updatePlaceholder();
+            } else if (message.action === 'entry_unavailable') {
+                if (message.oplogEntryId !== requestedDetailId) return;
+                requestedDetailId = null;
+                displayToastTop({ type: 'info', title: 'Entry unavailable', string: 'The selected log entry is no longer available.' });
             } else if (message.action === 'fetch_entry') {
                 // Deep-link: entry fetched for detail pane display.
                 // The entry is not in the paginated DOM table, so we can only show
                 // it in the detail pane. Show a toast so the user knows it loaded.
                 let entry = message.data;
+                if (entry.id !== requestedDetailId) return;
                 entryDataStore[entry.id] = entry;
                 selectEntry(entry.id);
                 displayToastTop({
@@ -1302,19 +1311,17 @@ $(document).ready(function () {
                     string: `Entry #${entry.id} was not found in the log table (it may be filtered or removed). Details are shown in the right pane.`,
                 });
             } else if (message.action === 'delete') {
-                let id = message.data;
-                let $row = $(`#entry-${id}`);
-                if ($row.length) {
-                    $row.fadeOut(300, function () {
-                        $(this).remove();
-                        delete entryDataStore[id];
-                        if (selectedEntryId == id) {
-                            deselectEntry();
-                        }
-                        updatePlaceholder();
-                    });
+                const id = sanitizeEntryId(message.data);
+                if (id === null) return;
+                delete entryDataStore[id];
+                if ([selectedEntryId, pendingSelectionId, requestedDetailId].includes(id)) {
+                    clearSelection();
                 }
-                $table.trigger('updateAll');
+                $(`#entry-${id}`).fadeOut(300, function () {
+                    $(this).remove();
+                    $table.trigger('updateAll');
+                    updatePlaceholder();
+                });
             }
         };
 
@@ -1808,7 +1815,7 @@ $(document).ready(function () {
         if (e.keyCode === 27) {
             if (!modalShield) {
                 e.preventDefault();
-                deselectEntry();
+                clearSelection();
             }
             return;
         }

@@ -378,5 +378,7 @@ class OplogEntryConsumer(AsyncWebsocketConsumer):
             entry_id = int(json_data["oplogEntryId"])
             entry = await self.get_single_entry(entry_id, user, oplog_id)
             if entry is not None:
-                message = json.dumps({"action": "fetch_entry", "data": entry})
-                await self.send(text_data=message)
+                message = {"action": "fetch_entry", "data": entry}
+            else:
+                message = {"action": "entry_unavailable", "oplogEntryId": entry_id}
+            await self.send(text_data=json.dumps(message))

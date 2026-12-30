@@ -273,6 +273,51 @@ test.describe("live oplog edge cases", () => {
         });
     });
 
+    test("a live delete clears the detail pane when the selected row is filtered out", async ({ page, baseURL }) => {
+        await withLiveOplog(page, baseURL!, async (url, action) => {
+            const { boundary, newest } = JSON.parse(action("seed-pages"));
+            const opening = page.waitForEvent("websocket", ws => ws.url().includes("/ws/oplog/"));
+            await page.goto(url);
+            const socket = await opening;
+            const filtered = socket.waitForEvent("framereceived", frame => JSON.parse(String(frame.payload)).filter === "ws");
+            const search = page.locator("#searchInput");
+            await search.fill("ws");
+            await search.press("Enter");
+            await filtered;
+
+            const row = page.locator(`#entry-${boundary}`);
+            await row.click();
+            await expect(row).toHaveAttribute("aria-selected", "true");
+            action("move-page-boundary");
+            const detail = page.locator("#oplogDetailContent");
+            const operator = detail.locator(".oplog-detail-operator");
+            await expect(operator).toHaveText("Moved boundary");
+            await expect(row).toHaveCount(0);
+
+            await expect(page.locator(`#entry-${newest}`)).toHaveCount(1);
+            action("delete-newest");
+            await expect(page.locator(`#entry-${newest}`)).toHaveCount(0);
+            await expect(detail).toBeVisible();
+            await expect(operator).toHaveText("Moved boundary");
+
+            await page.locator("#entryDefaultsButton").click();
+            const peer = await page.context().newPage();
+            await peer.goto(`${url}?entry=${boundary}`);
+            await expect(peer.locator("#oplogDetailContent .oplog-detail-operator")).toHaveText("Moved boundary");
+            await peer.getByRole("button", { name: "Delete entry", exact: true }).click();
+            const deleted = socket.waitForEvent("framereceived", frame => {
+                const message = JSON.parse(String(frame.payload));
+                return message.action === "delete" && message.data === boundary;
+            });
+            await peer.locator("#confirmOplogEntryDelete").click();
+            await deleted;
+            await peer.close();
+            await expect(detail).toBeHidden();
+            await expect(page.locator(".oplog-split-container")).not.toHaveClass(/oplog-has-selection/);
+            await expect(page.locator("#oplog-entry-defaults-modal")).toBeVisible();
+        });
+    });
+
     test("losing a committed Create acknowledgement warns before retry", async ({ page, baseURL }) => {
         await withLiveOplog(page, baseURL!, async (url) => {
             await page.addInitScript(() => {
@@ -310,4 +355,110 @@ test("oplog reconnect handles assignment revocation on the local stack", async (
     test.skip(!process.env.GW_LIVE_WS, "Requires the local Compose stack");
     test.setTimeout(90_000);
     await verifyRevokedReconnect(page, baseURL!, "oplog");
+});
+
+test("a late detail response cannot restore a deleted deep link", async ({ page }) => {
+    const url = "http://oplog.test/oplog/17/entries?entry=42";
+    await page.route(url, route => route.fulfill({
+        contentType: "text/html",
+        body: `<div class="oplog-split-container" data-oplog-id="17" data-evidence-upload-base-url="/entry/"></div>
+            <script type="application/json" id="oplog_entry_extra_fields_spec">[]</script>
+            <input id="searchInput"><div id="checkboxList" hidden></div>
+            <table><tbody id="oplogTableBody"></tbody></table>
+            <div id="oplogDetailContent" style="display:none"></div><div id="oplogDetailEmpty">Select an entry</div>`,
+    }));
+    await page.route("**/evidence/list", route => route.fulfill({ json: { result: "success", evidence: [] } }));
+    await page.routeWebSocket("ws://oplog.test/ws/oplog/17/entries", socket => {
+        socket.onMessage(frame => {
+            const request = JSON.parse(frame.toString());
+            if (request.action === "sync") {
+                socket.send(JSON.stringify({ ...request, data: [] }));
+            } else if (request.action === "fetch_entry" && request.oplogEntryId === 42) {
+                socket.send(JSON.stringify({ action: "delete", data: 42 }));
+                socket.send(JSON.stringify({ action: "fetch_entry", data: { id: 42, operator_name: "Deleted" } }));
+                socket.send(JSON.stringify({ action: "create", data: { id: 43, operator_name: "Surviving entry" } }));
+            }
+        });
+    });
+    await page.goto(url);
+    await page.addScriptTag({ content: 'const protocol = "ws://"; function jsEscape(v) { return String(v ?? ""); } function displayToastTop() {}' });
+    for (const name of ["jquery-3.6.1.min.js", "../vendor/bootstrap/5.3.8/js/bootstrap.bundle.min.js", "jquery.tablesorter.js", "oplog.js"]) {
+        await page.addScriptTag({ path: scriptPath(name) });
+    }
+
+    const survivor = page.locator("#entry-43");
+    await expect(survivor).toBeVisible();
+    await expect(page.locator("#oplogDetailContent")).toBeHidden();
+    await expect(page.locator("#oplogDetailEmpty")).toBeVisible();
+    await survivor.click();
+    await expect(page.locator(".oplog-detail-operator")).toHaveText("Surviving entry");
+});
+
+test("reconnect restores a paginated deep link and then the user's latest selection", async ({ page }) => {
+    const url = "http://oplog.test/oplog/17/entries?entry=42";
+    const fallbackConnections: number[] = [];
+    let interruptedRestore = false;
+    await page.route(url, route => route.fulfill({
+        contentType: "text/html",
+        body: `<div class="oplog-split-container" data-oplog-id="17" data-evidence-upload-base-url="/entry/"></div>
+            <script type="application/json" id="oplog_entry_extra_fields_spec">[]</script>
+            <div id="connectionStatus"></div><input id="searchInput" value="Entry"><div id="checkboxList" hidden></div>
+            <table><tbody id="oplogTableBody"></tbody></table><div id="oplogDetailContent"></div><div id="edit-modal"></div>`,
+    }));
+    await page.route("**/evidence/list", route => route.fulfill({ json: { result: "success", evidence: [] } }));
+    const sockets: WebSocketRoute[] = [];
+    await page.routeWebSocket("ws://oplog.test/ws/oplog/17/entries", socket => {
+        sockets.push(socket);
+        const connection = sockets.length;
+        socket.onMessage(message => {
+            const request = JSON.parse(message.toString());
+            if (request.action === "fetch_entry") {
+                fallbackConnections.push(connection);
+                socket.send(JSON.stringify({action: "entry_unavailable", oplogEntryId: request.oplogEntryId}));
+                return;
+            }
+            // Interrupt the second page with a filtered live update before its stale reply arrives.
+            if (connection === 2 && request.offset === 1 && !interruptedRestore) {
+                interruptedRestore = true;
+                socket.send(JSON.stringify({ action: "create", data: { id: 41, operator_name: "Entry updated" } }));
+            }
+            const id = (connection >= 4 ? [42] : [41, 42])[request.offset];
+            const data = id ? [{ id, operator_name: `Entry ${id}, connection ${connection}` }] : [];
+            socket.send(JSON.stringify({ ...request, data }));
+        });
+    });
+    await page.goto(url + "#entry-42");
+    await page.clock.install();
+    await page.addScriptTag({ content: 'const protocol = "ws://"; function jsEscape(v) { return String(v ?? ""); } function displayToastTop() {}' });
+    for (const name of ["jquery-3.6.1.min.js", "../vendor/bootstrap/5.3.8/js/bootstrap.bundle.min.js", "jquery.tablesorter.js", "oplog.js"]) {
+        await page.addScriptTag({ path: scriptPath(name) });
+    }
+
+    const detail = page.locator("#oplogDetailContent .oplog-detail-operator");
+    await expect(detail).toHaveText("Entry 42, connection 1");
+    await sockets[0].close({ code: 1011 });
+    await expect(page.locator("#connectionStatus")).toHaveText("Disconnected");
+    await page.clock.fastForward(5000);
+    await expect(detail).toHaveText("Entry 42, connection 2");
+    expect(interruptedRestore).toBe(true);
+    await expect(page.locator("#entry-42")).toHaveAttribute("aria-selected", "true");
+
+    await page.locator("#entry-41").click();
+    await expect(detail).toHaveText("Entry 41, connection 2");
+    await sockets[1].close({ code: 1011 });
+    await expect(page.locator("#connectionStatus")).toHaveText("Disconnected");
+    await page.clock.fastForward(10000);
+    await expect(detail).toHaveText("Entry 41, connection 3");
+    await expect(page.locator("#entry-41")).toHaveAttribute("aria-selected", "true");
+    // Entry 41 disappears while offline. Later reconnects must not scan for it again.
+    await sockets[2].close({ code: 1011 });
+    await expect(page.locator("#connectionStatus")).toHaveText("Disconnected");
+    await page.clock.fastForward(20000);
+    await expect.poll(() => fallbackConnections).toEqual([4]);
+    await expect(page.locator("#entry-42")).toBeVisible();
+    await sockets[3].close({ code: 1011 });
+    await expect(page.locator("#connectionStatus")).toHaveText("Disconnected");
+    await page.clock.fastForward(30000);
+    await expect(page.locator("#entry-42")).toContainText("connection 5");
+    expect(fallbackConnections).toEqual([4]);
 });
