@@ -273,6 +273,51 @@ test.describe("live oplog edge cases", () => {
         });
     });
 
+    test("a live delete clears the detail pane when the selected row is filtered out", async ({ page, baseURL }) => {
+        await withLiveOplog(page, baseURL!, async (url, action) => {
+            const { boundary, newest } = JSON.parse(action("seed-pages"));
+            const opening = page.waitForEvent("websocket", ws => ws.url().includes("/ws/oplog/"));
+            await page.goto(url);
+            const socket = await opening;
+            const filtered = socket.waitForEvent("framereceived", frame => JSON.parse(String(frame.payload)).filter === "ws");
+            const search = page.locator("#searchInput");
+            await search.fill("ws");
+            await search.press("Enter");
+            await filtered;
+
+            const row = page.locator(`#entry-${boundary}`);
+            await row.click();
+            await expect(row).toHaveAttribute("aria-selected", "true");
+            action("move-page-boundary");
+            const detail = page.locator("#oplogDetailContent");
+            const operator = detail.locator(".oplog-detail-operator");
+            await expect(operator).toHaveText("Moved boundary");
+            await expect(row).toHaveCount(0);
+
+            await expect(page.locator(`#entry-${newest}`)).toHaveCount(1);
+            action("delete-newest");
+            await expect(page.locator(`#entry-${newest}`)).toHaveCount(0);
+            await expect(detail).toBeVisible();
+            await expect(operator).toHaveText("Moved boundary");
+
+            await page.locator("#entryDefaultsButton").click();
+            const peer = await page.context().newPage();
+            await peer.goto(`${url}?entry=${boundary}`);
+            await expect(peer.locator("#oplogDetailContent .oplog-detail-operator")).toHaveText("Moved boundary");
+            await peer.getByRole("button", { name: "Delete entry", exact: true }).click();
+            const deleted = socket.waitForEvent("framereceived", frame => {
+                const message = JSON.parse(String(frame.payload));
+                return message.action === "delete" && message.data === boundary;
+            });
+            await peer.locator("#confirmOplogEntryDelete").click();
+            await deleted;
+            await peer.close();
+            await expect(detail).toBeHidden();
+            await expect(page.locator(".oplog-split-container")).not.toHaveClass(/oplog-has-selection/);
+            await expect(page.locator("#oplog-entry-defaults-modal")).toBeVisible();
+        });
+    });
+
     test("losing a committed Create acknowledgement warns before retry", async ({ page, baseURL }) => {
         await withLiveOplog(page, baseURL!, async (url) => {
             await page.addInitScript(() => {
@@ -310,6 +355,41 @@ test("oplog reconnect handles assignment revocation on the local stack", async (
     test.skip(!process.env.GW_LIVE_WS, "Requires the local Compose stack");
     test.setTimeout(90_000);
     await verifyRevokedReconnect(page, baseURL!, "oplog");
+});
+
+test("a late detail response cannot restore a deleted deep link", async ({ page }) => {
+    const url = "http://oplog.test/oplog/17/entries?entry=42";
+    await page.route(url, route => route.fulfill({
+        contentType: "text/html",
+        body: `<div class="oplog-split-container" data-oplog-id="17"></div>
+            <script type="application/json" id="oplog_entry_extra_fields_spec">[]</script>
+            <input id="searchInput"><table><tbody id="oplogTableBody"></tbody></table>
+            <div id="oplogDetailContent" style="display:none"></div><div id="oplogDetailEmpty">Select an entry</div>`,
+    }));
+    await page.routeWebSocket("ws://oplog.test/ws/oplog/17/entries", socket => {
+        socket.onMessage(frame => {
+            const request = JSON.parse(frame.toString());
+            if (request.action === "sync") {
+                socket.send(JSON.stringify({ ...request, data: [] }));
+            } else if (request.action === "fetch_entry" && request.oplogEntryId === 42) {
+                socket.send(JSON.stringify({ action: "delete", data: 42 }));
+                socket.send(JSON.stringify({ action: "fetch_entry", data: { id: 42, operator_name: "Deleted" } }));
+                socket.send(JSON.stringify({ action: "create", data: { id: 43, operator_name: "Surviving entry" } }));
+            }
+        });
+    });
+    await page.goto(url);
+    await page.addScriptTag({ content: 'const protocol = "ws://"; function jsEscape(v) { return String(v ?? ""); } function displayToastTop() {}' });
+    for (const name of ["jquery-3.6.1.min.js", "../vendor/bootstrap/5.3.8/js/bootstrap.bundle.min.js", "jquery.tablesorter.js", "oplog.js"]) {
+        await page.addScriptTag({ path: scriptPath(name) });
+    }
+
+    const survivor = page.locator("#entry-43");
+    await expect(survivor).toBeVisible();
+    await expect(page.locator("#oplogDetailContent")).toBeHidden();
+    await expect(page.locator("#oplogDetailEmpty")).toBeVisible();
+    await survivor.click();
+    await expect(page.locator(".oplog-detail-operator")).toHaveText("Surviving entry");
 });
 
 test("reconnect restores a paginated deep link and then the user's latest selection", async ({ page }) => {
