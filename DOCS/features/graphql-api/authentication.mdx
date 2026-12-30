@@ -141,6 +141,14 @@ Hasura connects to an authentication webhook before a request. The webhook accep
 * opaque user API tokens with the `gwat_` prefix
 * opaque service tokens with the `gwst_` prefix
 
+Authenticated GraphQL subscriptions share a WebSocket that Hasura closes after at most 30 seconds, even if updates are flowing.
+An earlier credential expiry shortens that interval. Reconnect with a valid credential and submit each subscription again so
+Hasura can apply current permissions. You can reuse the same login JWT until its 15-minute expiry.
+
+For example, Python `gql` can reopen the connection with `reconnecting=True`. Your application must also restart each
+`session.subscribe(...)` iterator. A Hasura live query sends the current matching rows on resubscription. Intermediate
+changes during the disconnect can go unseen. [Python gql subscription retries](https://gql.readthedocs.io/en/stable/advanced/async_permanent_session.html#subscription-retries)
+
 For login JWTs, the webhook takes several steps to examine the JWT before allowing a request to proceed:
 
 1. Check the JWT is present

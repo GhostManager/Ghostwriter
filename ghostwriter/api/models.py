@@ -12,9 +12,11 @@ from datetime import timedelta
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.hashers import check_password, make_password
+from django.core.cache.backends.locmem import LocMemCache
 from django.core.exceptions import ValidationError
 from django.db import models, transaction
 from django.utils import timezone
+from django.utils.crypto import salted_hmac
 
 # Ghostwriter Libraries
 from ghostwriter.api.utils import (
@@ -29,6 +31,22 @@ User = get_user_model()
 logger = logging.getLogger(__name__)
 TOKEN_EXPIRY_WARNING_WINDOW = timedelta(days=7)
 CONTROL_CHARACTER_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+# Cache only successful hash comparisons. Database-backed authorization runs on every request.
+_verified_secrets = LocMemCache("ghostwriter.verified-token-secrets", {"TIMEOUT": 300, "OPTIONS": {"MAX_ENTRIES": 2048}})
+
+
+def _verified_token_secret(secret: str, encoded: str) -> bool:
+    if not encoded:
+        return False
+    key = salted_hmac("api.token-verification", encoded + "\0" + secret, algorithm="sha256").hexdigest()
+    if _verified_secrets.get(key):
+        return True
+    if not check_password(secret, encoded):
+        return False
+    _verified_secrets.set(key, True)
+    return True
 
 
 def _log_safe(value: typing.Any) -> str:
@@ -231,9 +249,7 @@ class AbstractAPIKey(models.Model):
         return _expires_within_warning_window(self.expiry_date)
 
     def check_secret(self, secret: str) -> bool:
-        if not self.secret_hash:
-            return False
-        return check_password(secret, self.secret_hash)
+        return _verified_token_secret(secret, self.secret_hash)
 
     def is_valid(self, key: str) -> bool:
         if self.revoked or self.has_expired or not self.user.is_active:
@@ -633,7 +649,7 @@ class ServiceToken(models.Model):
         return _expires_within_warning_window(self.expiry_date)
 
     def check_secret(self, secret: str) -> bool:
-        return check_password(secret, self.secret_hash)
+        return _verified_token_secret(secret, self.secret_hash)
 
     def clean(self) -> None:
         self._validate_revoked()

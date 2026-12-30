@@ -29,6 +29,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.encoding import force_str
 from django.utils.html import format_html
+from django.utils.http import http_date, parse_http_date
 
 # 3rd Party Libraries
 import factory
@@ -733,6 +734,36 @@ class HasuraWebhookTests(TestCase):
     def setUp(self):
         self.client = Client()
 
+    def assert_webhook_principal(self, response, expected):
+        principal = response.json()
+        expiry = parse_http_date(principal.pop("Expires"))
+        now = timezone.now().timestamp()
+        self.assertGreater(expiry, now)
+        self.assertLessEqual(expiry, now + 30)
+        self.assertEqual(principal, expected)
+
+    def test_socket_authorization_cannot_outlive_credential(self):
+        expires = timezone.now() + timedelta(seconds=10)
+        _, _, jwt = UserSession.objects.create_token(self.user, expires_at=expires)
+        _, key = APIKey.objects.create_token(user=self.user, name="short", expiry_date=expires)
+        principal = ServicePrincipal.objects.create(name="Short-lived service", created_by=self.user)
+        _, service_token = ServiceToken.objects.create_token(
+            name="short", created_by=self.user, service_principal=principal, expiry_date=expires
+        )
+        for label, token in (("login JWT", jwt), ("API key", key), ("service token", service_token)):
+            with self.subTest(token_type=label):
+                response = self.client.get(self.uri, HTTP_AUTHORIZATION=f"Bearer {token}")
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()["Expires"], http_date(expires.timestamp()))
+
+    def test_socket_authorization_honors_shortened_session(self):
+        session, _, token = UserSession.objects.create_token(self.user)
+        session.expires_at = timezone.now() + timedelta(seconds=10)
+        session.save(update_fields=["expires_at"])
+        response = self.client.get(self.uri, HTTP_AUTHORIZATION=f"Bearer {token}")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["Expires"], http_date(session.expires_at.timestamp()))
+
     def test_graphql_webhook_with_valid_jwt(self):
         _, token = generate_user_jwt(self.user)
         data = {
@@ -748,7 +779,7 @@ class HasuraWebhookTests(TestCase):
             },
         )
         self.assertEqual(response.status_code, 200)
-        self.assertJSONEqual(force_str(response.content), data)
+        self.assert_webhook_principal(response, data)
 
     def test_graphql_webhook_with_collab_jwt_uses_collab_role(self):
         _, token = utils.generate_jwt(
@@ -778,7 +809,7 @@ class HasuraWebhookTests(TestCase):
             },
         )
         self.assertEqual(response.status_code, 200)
-        self.assertJSONEqual(force_str(response.content), data)
+        self.assert_webhook_principal(response, data)
 
     def test_graphql_webhook_defaults_missing_collab_ids_to_negative_one(self):
         _, token = utils.generate_jwt(self.user, token_type=utils.COLLAB_JWT_TYPE)
@@ -799,7 +830,7 @@ class HasuraWebhookTests(TestCase):
             },
         )
         self.assertEqual(response.status_code, 200)
-        self.assertJSONEqual(force_str(response.content), data)
+        self.assert_webhook_principal(response, data)
 
     def test_graphql_webhook_with_valid_service_token(self):
         oplog = OplogFactory()
@@ -854,7 +885,7 @@ class HasuraWebhookTests(TestCase):
             },
         )
         self.assertEqual(response.status_code, 200)
-        self.assertJSONEqual(force_str(response.content), data)
+        self.assert_webhook_principal(response, data)
 
     def test_graphql_webhook_throttles_api_token_last_used_at(self):
         token_obj, token = APIKey.objects.create_token(
@@ -922,7 +953,7 @@ class HasuraWebhookTests(TestCase):
             },
         )
         self.assertEqual(response.status_code, 200)
-        self.assertJSONEqual(force_str(response.content), data)
+        self.assert_webhook_principal(response, data)
 
     def test_graphql_webhook_with_multi_project_read_service_token(self):
         project = ProjectFactory()
@@ -962,7 +993,7 @@ class HasuraWebhookTests(TestCase):
             },
         )
         self.assertEqual(response.status_code, 200)
-        self.assertJSONEqual(force_str(response.content), data)
+        self.assert_webhook_principal(response, data)
 
     def test_graphql_webhook_with_all_accessible_project_read_service_token(self):
         project = ProjectFactory()
@@ -1189,7 +1220,7 @@ class HasuraWebhookTests(TestCase):
             },
         )
         self.assertEqual(response.status_code, 200)
-        self.assertJSONEqual(force_str(response.content), data)
+        self.assert_webhook_principal(response, data)
 
     def test_graphql_webhook_with_mixed_service_token_emits_action_specific_scope(self):
         oplog = OplogFactory()
@@ -1235,7 +1266,7 @@ class HasuraWebhookTests(TestCase):
             },
         )
         self.assertEqual(response.status_code, 200)
-        self.assertJSONEqual(force_str(response.content), data)
+        self.assert_webhook_principal(response, data)
 
     def test_graphql_webhook_without_jwt(self):
         response = self.client.get(
