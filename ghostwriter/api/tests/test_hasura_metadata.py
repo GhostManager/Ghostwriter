@@ -879,6 +879,16 @@ class HasuraMetadataCollabRoleTests(SimpleTestCase):
 class HasuraMetadataUserRoleTests(SimpleTestCase):
     """Validate user-role Hasura metadata for app-level RBAC contracts."""
 
+    def test_oplog_entry_parent_is_set_only_at_creation(self):
+        table = load_yaml(HASURA_TABLE_DIR / "public_oplog_oplogentry.yaml")
+        for role in ("user", "manager", "service"):
+            with self.subTest(role=role):
+                insert = get_role_permission(table, role, "insert_permissions")["permission"]
+                update = get_role_permission(table, role, "update_permissions")["permission"]
+                self.assertIn("oplog_id_id", insert["columns"])
+                self.assertNotIn("oplog_id_id", update["columns"])
+                self.assertIn("command", update["columns"])
+
     def test_server_checkout_requires_action_for_creation(self):
         table = load_yaml(HASURA_TABLE_DIR / "public_shepherd_serverhistory.yaml")
         for role in ("user", "manager"):

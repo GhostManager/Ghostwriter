@@ -172,7 +172,6 @@ update_permissions:
         - entry_identifier
         - extra_fields
         - operator_name
-        - oplog_id_id
         - output
         - source_ip
         - start_date
@@ -191,7 +190,6 @@ update_permissions:
         - entry_identifier
         - extra_fields
         - operator_name
-        - oplog_id_id
         - output
         - source_ip
         - start_date
@@ -214,7 +212,6 @@ update_permissions:
         - entry_identifier
         - extra_fields
         - operator_name
-        - oplog_id_id
         - output
         - source_ip
         - start_date
