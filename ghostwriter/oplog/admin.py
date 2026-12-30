@@ -46,6 +46,9 @@ class OplogEntryAdmin(ImportExportModelAdmin):
     def get_queryset(self, request):
         return super().get_queryset(request).prefetch_related("tags")
 
+    def delete_queryset(self, request, queryset):
+        OplogEntry.delete_entries(queryset)
+
     def tag_list(self, obj):
         return ", ".join(o.name for o in obj.tags.all())
 
