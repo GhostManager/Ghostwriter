@@ -361,11 +361,13 @@ test("a late detail response cannot restore a deleted deep link", async ({ page 
     const url = "http://oplog.test/oplog/17/entries?entry=42";
     await page.route(url, route => route.fulfill({
         contentType: "text/html",
-        body: `<div class="oplog-split-container" data-oplog-id="17"></div>
+        body: `<div class="oplog-split-container" data-oplog-id="17" data-evidence-upload-base-url="/entry/"></div>
             <script type="application/json" id="oplog_entry_extra_fields_spec">[]</script>
-            <input id="searchInput"><table><tbody id="oplogTableBody"></tbody></table>
+            <input id="searchInput"><div id="checkboxList" hidden></div>
+            <table><tbody id="oplogTableBody"></tbody></table>
             <div id="oplogDetailContent" style="display:none"></div><div id="oplogDetailEmpty">Select an entry</div>`,
     }));
+    await page.route("**/evidence/list", route => route.fulfill({ json: { result: "success", evidence: [] } }));
     await page.routeWebSocket("ws://oplog.test/ws/oplog/17/entries", socket => {
         socket.onMessage(frame => {
             const request = JSON.parse(frame.toString());
