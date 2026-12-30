@@ -3,7 +3,7 @@
     "private": true,
     "type": "module",
     "engines": {
-        "node": "^22.15.0 || >=23.5.0"
+        "node": "^22.18.0 || >=24.11.0"
     },
     "scripts": {
         "check": "tsc --noEmit",
@@ -24,8 +24,8 @@
         "run-collab-server-prod": "node ./dist_collab_server/index.js"
     },
     "devDependencies": {
-        "@graphql-codegen/cli": "^7.4.6",
-        "@graphql-codegen/client-preset": "^6.2.3",
+        "@graphql-codegen/cli": "^8.0.0",
+        "@graphql-codegen/client-preset": "^7.0.1",
         "@graphql-typed-document-node/core": "^3.2.0",
         "@playwright/test": "^1.61.0",
         "@types/node": "^22.8.1",
@@ -80,5 +80,10 @@
         "rollup-plugin-sourcemaps2": "^0.4.3",
         "y-protocols": "^1.0.6",
         "yjs": "^13.6.22"
+    },
+    "overrides": {
+        "graphql-config": {
+            "minimatch": "11.0.10"
+        }
     }
 }
