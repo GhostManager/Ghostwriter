@@ -44,7 +44,7 @@ const config: CodegenConfig = {
     noSilentErrors: true,
     verbose: true,
     debug: true,
-    emitLegacyCommonJSImports: false,
+    importExtension: ".js",
 };
 
 export default config;
