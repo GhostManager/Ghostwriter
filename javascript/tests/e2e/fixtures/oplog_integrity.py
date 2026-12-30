@@ -1,5 +1,6 @@
 """Local Compose fixture for the browser oplog consistency tests."""
 import json
+from datetime import timedelta
 from importlib import import_module
 
 from django.conf import settings
@@ -13,7 +14,7 @@ from ghostwriter.factories import (
     ProjectTypeFactory, UserFactory,
 )
 from ghostwriter.oplog.models import Oplog, OplogEntry
-from ghostwriter.rolodex.models import Client, Project, ProjectAssignment, ProjectRole, ProjectType
+from ghostwriter.rolodex.models import Client, Project, ProjectRole, ProjectType
 from ghostwriter.users.models import User
 
 
@@ -35,10 +36,10 @@ def fixture(action, name, cookie=None):
         log = Oplog.objects.get(project__codename=name)
         now = timezone.now()
         rows = OplogEntry.objects.bulk_create([
-            OplogEntry(oplog_id=log, start_date=now, end_date=now, operator_name=name) for _ in range(101)
+            OplogEntry(oplog_id=log, start_date=now + timedelta(seconds=i), end_date=now + timedelta(seconds=i), operator_name=name)
+            for i in range(101)
         ])
-        # PK breaks the date tie. The lowest PK starts on the second page.
-        return {"unseen": rows[0].pk, "boundary": rows[1].pk, "newest": rows[-1].pk}
+        return [row.pk for row in rows]
     if action == "sanitize-dates":
         log = Oplog.objects.get(project__codename=name)
         manager = User.objects.get(username=name)

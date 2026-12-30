@@ -74,16 +74,18 @@ test.describe("committed oplog updates", () => {
 
     test("date sanitization refreshes an active page boundary", async ({ page, baseURL }) => {
         await withLiveOplog(page, baseURL!, async (url, action) => {
-            const { unseen } = JSON.parse(action("seed-pages"));
+            const ids: number[] = JSON.parse(action("seed-pages"));
             await page.goto(url);
             const rows = page.locator("#oplogTableBody tr[data-entry-id]");
             await expect(rows).toHaveCount(100, { timeout: 20_000 });
+            await expect(page.locator(`#entry-${ids[0]}`)).toHaveCount(0);
             action("sanitize-dates");
             await expect(page.locator(".oplog-detail-date")).toHaveText("");
             await expect(rows).toHaveCount(100);
             await page.locator("#oplogListScroll").evaluate(el => { el.scrollTop = el.scrollHeight; });
-            await expect(page.locator(`#entry-${unseen}`)).toHaveCount(1);
-            await expect(rows).toHaveCount(101);
+            await expect(rows).toHaveCount(ids.length);
+            const loaded = await rows.evaluateAll(elements => elements.map(el => Number(el.getAttribute("data-entry-id"))));
+            expect(loaded.sort((a, b) => a - b)).toEqual(ids.sort((a, b) => a - b));
         });
     });
 });
