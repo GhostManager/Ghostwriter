@@ -14,7 +14,7 @@ from crispy_forms.layout import Column, Div, Field, HTML, Layout, Row, Submit
 from ghostwriter.api.utils import get_project_list
 from ghostwriter.commandcenter.forms import ExtraFieldsField
 from ghostwriter.modules.custom_layout_object import CustomTab
-from ghostwriter.oplog.models import Oplog, OplogEntry, OplogEntryClearedDate
+from ghostwriter.oplog.models import Oplog, OplogEntry
 from ghostwriter.reporting.models import Evidence, Report
 from ghostwriter.rolodex.models import Project
 
@@ -125,10 +125,6 @@ class OplogEntryForm(forms.ModelForm):
         self.fields["comments"].widget.attrs["placeholder"] = "Comments"
         self.fields["tags"].widget.attrs["placeholder"] = "att&ck:T1059, att&ck:T1078, att&ck:T1086, objective:1, ..."
 
-        if self.instance.pk and self.instance.start_date is None:
-            self.fields["start_date"].required = not OplogEntryClearedDate.objects.filter(
-                entry_id=self.instance.pk, field="start_date"
-            ).exists()
         self.fields["start_date"].widget.input_type = "datetime-local"
         self.fields["start_date"].initial = timezone.now()
         self.fields["start_date"].label = "Start Date & Time"
