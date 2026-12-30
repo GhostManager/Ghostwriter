@@ -202,6 +202,31 @@ test.describe("live oplog edge cases", () => {
     test.skip(!process.env.GW_LIVE_WS, "Requires the local Compose stack");
     test.setTimeout(90_000);
 
+    test("a connected viewer sees committed recording uploads and removals", async ({ page, baseURL }) => {
+        await withLiveOplog(page, baseURL!, async (url, action) => {
+            const id = JSON.parse(action("create-recording-entry"));
+            await page.goto(url);
+            const empty = page.locator(`#recording-dropzone-${id}`);
+            await expect(empty).toBeVisible();
+            const headers = { "X-CSRFToken": (await page.locator(".oplog-split-container").getAttribute("data-csrf-token"))! };
+            const endpoint = new URL(`/oplog/entry/${id}/recording/`, url);
+            const uploaded = await page.request.post(new URL("upload", endpoint).href, {
+                headers,
+                multipart: { recording_file: {
+                    name: "live.cast", mimeType: "application/json",
+                    buffer: Buffer.from('{"version":2,"width":80,"height":24}\n[0.1,"o","hello"]\n'),
+                } },
+            });
+            expect(uploaded.ok()).toBeTruthy();
+            const recording = await uploaded.json();
+            expect(recording.result).toBe("success");
+            await expect(page.getByRole("link", { name: "Download Recording" })).toHaveAttribute("href", recording.recording_url);
+            const removed = await page.request.post(new URL("delete", endpoint).href, { headers });
+            expect((await removed.json()).result).toBe("success");
+            await expect(empty).toBeVisible();
+        });
+    });
+
     test("a delayed callback publishes clean rich text and preserves a cleared date", async ({ page, baseURL }) => {
         await withLiveOplog(page, baseURL!, async (url, action) => {
             action("create-entry");

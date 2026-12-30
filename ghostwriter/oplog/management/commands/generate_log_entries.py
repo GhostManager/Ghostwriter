@@ -175,7 +175,7 @@ class Command(BaseCommand):
         self.stdout.write(f"Target: Oplog #{oplog.pk} — '{oplog.name}'")
 
         if delete_first:
-            deleted, _ = OplogEntry.objects.filter(oplog_id=oplog).delete()
+            deleted, _ = OplogEntry.delete_entries(oplog.entries.all())
             self.stdout.write(self.style.WARNING(f"  Deleted {deleted} existing entries."))
 
         # Spread entries backwards in time from now, ~5 minutes apart

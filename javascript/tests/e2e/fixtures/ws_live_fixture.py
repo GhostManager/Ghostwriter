@@ -84,6 +84,9 @@ def fixture(action, name, cookie=None):
     if action == "create-entry":
         log = Oplog.objects.get(project__codename=name)
         OplogEntryFactory(oplog_id=log, operator_name=name)
+    if action == "create-recording-entry":
+        log = Oplog.objects.get(project__codename=name)
+        return OplogEntryFactory(oplog_id=log, operator_name="Recording test").pk
     if action == "publish":
         report = Project.objects.get(codename=name).report_set.get()
         async_to_sync(get_channel_layer().group_send)(
